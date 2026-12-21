@@ -1,0 +1,286 @@
+/** OpenAPI 3 description served at /api/openapi.json and /api/docs (Swagger UI). */
+
+const ok = (description: string) => ({ "200": { description } });
+const created = (description: string) => ({ "201": { description } });
+const jsonBody = (properties: Record<string, unknown>, required: string[] = []) => ({
+  required: true,
+  content: {
+    "application/json": {
+      schema: { type: "object", properties, required },
+    },
+  },
+});
+const s = { type: "string" };
+const n = { type: "number" };
+const i = { type: "integer" };
+const b = { type: "boolean" };
+const idParam = [{ name: "id", in: "path", required: true, schema: i }];
+
+export const openApiDocument = {
+  openapi: "3.0.3",
+  info: {
+    title: "SmartTech Assist API",
+    version: "1.0.0",
+    description:
+      "Support informatique pour les PC personnels des étudiants EMSI. " +
+      "Diagnostic, assistance et main-d'œuvre gratuits : l'étudiant ne paie que la pièce de remplacement, " +
+      "après devis et accord explicite. Authentification Bearer JWT sauf register/login/health/docs.",
+  },
+  servers: [{ url: "http://localhost:4000" }],
+  components: {
+    securitySchemes: {
+      bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
+    },
+  },
+  security: [{ bearerAuth: [] }],
+  paths: {
+    "/api/health": { get: { summary: "Health check", security: [], responses: ok("OK") } },
+    "/api/auth/register": {
+      post: {
+        summary: "Inscription étudiant (self-register STUDENT uniquement)",
+        security: [],
+        requestBody: jsonBody(
+          { email: s, password: s, firstName: s, lastName: s, filiere: s, yearLevel: i, phone: s },
+          ["email", "password", "firstName", "lastName"],
+        ),
+        responses: created("{ token, user }"),
+      },
+    },
+    "/api/auth/login": {
+      post: {
+        summary: "Connexion",
+        security: [],
+        requestBody: jsonBody({ email: s, password: s }, ["email", "password"]),
+        responses: ok("{ token, user }"),
+      },
+    },
+    "/api/users/me": {
+      get: { summary: "Profil courant", responses: ok("User + profil") },
+      patch: {
+        summary: "Mettre à jour son profil",
+        requestBody: jsonBody({ firstName: s, lastName: s, phone: s, filiere: s, yearLevel: i, specialties: s, isAvailable: b }),
+        responses: ok("User mis à jour"),
+      },
+    },
+    "/api/devices": {
+      get: { summary: "Mes appareils (étudiant)", responses: ok("Liste") },
+      post: {
+        summary: "Ajouter un appareil personnel",
+        requestBody: jsonBody({ brand: s, model: s, cpu: s, ram: s, storage: s, os: s }, ["brand", "model"]),
+        responses: created("Appareil"),
+      },
+    },
+    "/api/devices/{id}": {
+      patch: { summary: "Modifier un appareil", parameters: idParam, responses: ok("Appareil") },
+      delete: { summary: "Supprimer un appareil", parameters: idParam, responses: ok("{ ok }") },
+    },
+    "/api/categories": {
+      get: { summary: "Catégories", responses: ok("Liste") },
+      post: {
+        summary: "Créer une catégorie (admin)",
+        requestBody: jsonBody({ name: s, slug: s, kind: { type: "string", enum: ["SOFTWARE", "HARDWARE", "CONNECTIVITY"] }, icon: s }, ["name", "kind"]),
+        responses: created("Catégorie"),
+      },
+    },
+    "/api/categories/{id}": {
+      patch: { summary: "Modifier une catégorie (admin)", parameters: idParam, responses: ok("Catégorie") },
+      delete: { summary: "Supprimer une catégorie (admin)", parameters: idParam, responses: ok("{ ok }") },
+    },
+    "/api/tickets": {
+      get: {
+        summary: "Tickets (étudiant: les siens; technicien: assignés + non assignés; admin: tous). Query: status, search",
+        responses: ok("Liste avec isOverdue"),
+      },
+      post: {
+        summary: "Créer un ticket (priorité calculée, technicien suggéré/assigné)",
+        requestBody: jsonBody(
+          {
+            title: s, description: s, categoryId: i, deviceId: i,
+            severity: i, academicUrgency: i, studyImpact: i,
+            hasAlternative: b, deadlineAt: { type: "string", format: "date-time" },
+          },
+          ["title", "description", "categoryId", "severity", "academicUrgency", "studyImpact", "hasAlternative"],
+        ),
+        responses: created("Ticket complet"),
+      },
+    },
+    "/api/tickets/{id}": {
+      get: { summary: "Détail ticket (catégorie, étudiant, technicien, appareil, pièces jointes, historique, messages, devis, rendez-vous, feedback)", parameters: idParam, responses: ok("Ticket") },
+    },
+    "/api/tickets/{id}/status": {
+      patch: {
+        summary: "Changer le statut (technicien/admin: workflow; étudiant: annuler avec motif / clôturer un résolu)",
+        parameters: idParam,
+        requestBody: jsonBody(
+          { status: { type: "string", enum: ["NOUVEAU", "EN_COURS", "EN_ATTENTE_ETUDIANT", "EN_ATTENTE_APPROBATION", "RESOLU", "CLOTURE", "ANNULE"] }, note: s },
+          ["status"],
+        ),
+        responses: ok("Ticket"),
+      },
+    },
+    "/api/tickets/{id}/assign": {
+      post: { summary: "Assigner un technicien (admin)", parameters: idParam, requestBody: jsonBody({ technicianId: i }, ["technicianId"]), responses: ok("Ticket") },
+    },
+    "/api/tickets/{id}/claim": {
+      post: { summary: "Prendre en charge (technicien)", parameters: idParam, responses: ok("Ticket") },
+    },
+    "/api/tickets/{id}/messages": {
+      post: { summary: "Envoyer un message", parameters: idParam, requestBody: jsonBody({ body: s }, ["body"]), responses: created("Message") },
+    },
+    "/api/tickets/{id}/attachments": {
+      post: {
+        summary: "Pièce jointe multipart (champ file, image/PDF, 5 Mo max)",
+        parameters: idParam,
+        requestBody: { content: { "multipart/form-data": { schema: { type: "object", properties: { file: { type: "string", format: "binary" } } } } } },
+        responses: created("Métadonnées"),
+      },
+    },
+    "/api/attachments/{id}/download": {
+      get: { summary: "Télécharger une pièce jointe (autorisé uniquement)", parameters: idParam, responses: ok("Fichier") },
+    },
+    "/api/technicians": {
+      get: { summary: "Techniciens avec charge (openTickets), spécialités, disponibilité", responses: ok("Liste") },
+    },
+    "/api/appointments": {
+      get: { summary: "Mes rendez-vous selon le rôle", responses: ok("Liste") },
+      post: {
+        summary: "Créer un rendez-vous (conflit technicien → 409)",
+        requestBody: jsonBody(
+          { ticketId: i, technicianId: i, studentId: i, startsAt: { type: "string", format: "date-time" }, endsAt: { type: "string", format: "date-time" }, note: s },
+          ["technicianId", "startsAt", "endsAt"],
+        ),
+        responses: created("Rendez-vous"),
+      },
+    },
+    "/api/appointments/{id}": {
+      patch: {
+        summary: "Changer le statut d'un rendez-vous",
+        parameters: idParam,
+        requestBody: jsonBody({ status: { type: "string", enum: ["PENDING", "CONFIRMED", "CANCELLED", "DONE"] } }, ["status"]),
+        responses: ok("Rendez-vous"),
+      },
+    },
+    "/api/knowledge": {
+      get: { summary: "Base de connaissances (étudiant: VALIDATED uniquement; tech/admin: tout + ?status)", responses: ok("Liste") },
+      post: {
+        summary: "Créer un article (tech/admin; validation réservée à l'admin)",
+        requestBody: jsonBody({ title: s, categoryKind: s, keywords: s, description: s, steps: s, difficulty: s }, ["title", "categoryKind"]),
+        responses: created("Article"),
+      },
+    },
+    "/api/knowledge/{id}": {
+      patch: { summary: "Modifier / valider un article (validation: admin)", parameters: idParam, responses: ok("Article") },
+      delete: { summary: "Supprimer un article", parameters: idParam, responses: ok("{ ok }") },
+    },
+    "/api/ai/diagnosis": {
+      post: {
+        summary: "Diagnostic assisté: classification + recherche KB validée (honnête si aucun article)",
+        requestBody: jsonBody({ problem: s }, ["problem"]),
+        responses: created("{ session, classification, confidence, article|null, questions, steps, message }"),
+      },
+    },
+    "/api/ai/diagnosis/{id}/answer": {
+      post: {
+        summary: "Répondre / marquer résolu",
+        parameters: idParam,
+        requestBody: jsonBody({ answer: s, resolved: b }, ["answer"]),
+        responses: ok("Session"),
+      },
+    },
+    "/api/ai/diagnosis/{id}/escalate": {
+      post: {
+        summary: "Escalader en ticket avec rapport de diagnostic",
+        parameters: idParam,
+        requestBody: jsonBody({ title: s, categoryId: i, deviceId: i, severity: i, academicUrgency: i, studyImpact: i, hasAlternative: b }),
+        responses: created("{ ticket }"),
+      },
+    },
+    "/api/tickets/{id}/part-quotes": {
+      post: {
+        summary: "Devis pièce (tech/admin). Main-d'œuvre toujours 0 MAD; ticket → EN_ATTENTE_APPROBATION",
+        parameters: idParam,
+        requestBody: jsonBody({ partName: s, description: s, priceMad: n, isEstimate: b }, ["partName", "priceMad"]),
+        responses: created("Devis + laborMad=0"),
+      },
+    },
+    "/api/part-quotes/{id}/decision": {
+      post: {
+        summary: "Décision de l'étudiant propriétaire (ACCEPTED → EN_COURS, REFUSED → EN_ATTENTE_ETUDIANT)",
+        parameters: idParam,
+        requestBody: jsonBody({ decision: { type: "string", enum: ["ACCEPTED", "REFUSED"] } }, ["decision"]),
+        responses: ok("Devis + ticketStatus"),
+      },
+    },
+    "/api/tickets/{id}/repair": {
+      post: {
+        summary: "Enregistrer une réparation (partReplaced exige un devis ACCEPTED)",
+        parameters: idParam,
+        requestBody: jsonBody({ summary: s, partReplaced: s }, ["summary"]),
+        responses: created("Réparation"),
+      },
+    },
+    "/api/tickets/{id}/feedback": {
+      post: {
+        summary: "Feedback étudiant (ticket RESOLU/CLOTURE)",
+        parameters: idParam,
+        requestBody: jsonBody({ rating: i, comment: s }, ["rating"]),
+        responses: created("Feedback"),
+      },
+    },
+    "/api/notifications": { get: { summary: "Mes notifications + unreadCount", responses: ok("Liste") } },
+    "/api/notifications/read-all": { patch: { summary: "Tout marquer comme lu", responses: ok("{ ok }") } },
+    "/api/notifications/{id}/read": {
+      patch: { summary: "Marquer comme lue", parameters: idParam, responses: ok("Notification") },
+    },
+    "/api/dashboard": { get: { summary: "Statistiques selon le rôle", responses: ok("Stats") } },
+    "/api/admin/users": {
+      get: { summary: "Utilisateurs (admin)", responses: ok("Liste") },
+      post: {
+        summary: "Créer un utilisateur, y compris TECHNICIAN/ADMIN (admin)",
+        requestBody: jsonBody({ email: s, password: s, firstName: s, lastName: s, role: s, specialties: s }, ["email", "password", "firstName", "lastName"]),
+        responses: created("User"),
+      },
+    },
+    "/api/admin/users/{id}": {
+      patch: { summary: "Changer rôle / activation (admin)", parameters: idParam, requestBody: jsonBody({ role: s, isActive: b }), responses: ok("User") },
+    },
+    "/api/admin/priority-rules": {
+      get: { summary: "Poids de priorité + SLA (admin)", responses: ok("Règle") },
+      patch: {
+        summary: "Mettre à jour poids / SLA (admin)",
+        requestBody: jsonBody({
+          academicUrgency: n, studyImpact: n, severity: n, noAlternative: n, academicLevel: n,
+          slaHoursCritical: i, slaHoursHigh: i, slaHoursMedium: i, slaHoursLow: i,
+        }),
+        responses: ok("Règle"),
+      },
+    },
+    "/api/incidents": {
+      get: { summary: "Incidents collectifs: candidats détectés + groupes persistés (tech/admin)", responses: ok("{ candidates, groups }") },
+    },
+    "/api/incidents/detect": {
+      post: { summary: "Créer les groupes PROPOSED détectés (tech/admin)", responses: created("{ created, candidates }") },
+    },
+    "/api/incidents/{id}": {
+      patch: {
+        summary: "Valider / résoudre un groupe (tech/admin)",
+        parameters: idParam,
+        requestBody: jsonBody({ status: { type: "string", enum: ["PROPOSED", "VALIDATED", "RESOLVED"] } }, ["status"]),
+        responses: ok("Groupe"),
+      },
+    },
+    "/api/remote-sessions": {
+      post: {
+        summary: "Demander une assistance à distance (technicien; consentement étudiant requis)",
+        requestBody: jsonBody({ ticketId: i }, ["ticketId"]),
+        responses: created("Session REQUESTED"),
+      },
+    },
+    "/api/remote-sessions/{id}/consent": {
+      post: { summary: "Consentement explicite de l'étudiant", parameters: idParam, requestBody: jsonBody({ consent: b }, ["consent"]), responses: ok("Session") },
+    },
+    "/api/remote-sessions/{id}/end": {
+      post: { summary: "Terminer la session avec rapport", parameters: idParam, requestBody: jsonBody({ report: s }), responses: ok("Session") },
+    },
+  },
+};

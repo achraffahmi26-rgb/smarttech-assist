@@ -1,0 +1,1174 @@
+import React, { useMemo, useRef, useState } from 'react';
+import { Image, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import * as ImagePicker from 'expo-image-picker';
+import { api, asArray } from './api';
+import { useAuth } from './store';
+import { colors } from './theme';
+import { Icon } from './icons';
+import {
+  Avatar, Badge, Btn, Card, Chip, Confirm, Empty, ErrorBox, Field, FreeBanner, Loading, MiniStepper,
+  Nav, PriorityBadge, Screen, SectionTitle, Stars, StatusBadge, Stepper, SuccessBox, TicketCard,
+  ToggleRow, fmtDate, fullName, statusMeta, styles, timeAgo, useWide,
+} from './components';
+
+const invalidate = (qc: any, keys: string[]) => keys.forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+
+/* ---------------- AUTH ---------------- */
+const DEMO = [
+  { label: 'Étudiant', email: 'student@smarttech.local', password: 'Student123!' },
+  { label: 'Technicien', email: 'tech@smarttech.local', password: 'Tech123!' },
+  { label: 'Admin', email: 'admin@smarttech.local', password: 'Admin123!' },
+];
+
+export function AuthScreen() {
+  const setSession = useAuth((s) => s.setSession);
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [firstName, setFirstName] = useState('');
+  const [lastName, setLastName] = useState('');
+  const mut = useMutation({
+    mutationFn: (creds?: { email: string; password: string }) =>
+      mode === 'login' || creds
+        ? api.login(creds || { email: email.trim(), password })
+        : api.register({ email: email.trim(), password, firstName, lastName }),
+    onSuccess: (d: any) => setSession(d.token, d.user),
+  });
+  return (
+    <Screen>
+      <View style={{ maxWidth: 460, width: '100%', alignSelf: 'center', marginTop: 24 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 }}>
+          <View style={{ width: 52, height: 52, borderRadius: 14, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="wrench" size={26} color="#fff" />
+          </View>
+          <View>
+            <Text style={{ fontSize: 24, fontWeight: '800', color: colors.navy }}>SmartTech Assist</Text>
+            <Text style={styles.muted}>Support PC pour les étudiants EMSI</Text>
+          </View>
+        </View>
+        <FreeBanner />
+        <Card>
+          <Text style={[styles.h2, { marginBottom: 16 }]}>{mode === 'login' ? 'Connexion' : 'Créer un compte étudiant'}</Text>
+          {mut.isError ? <ErrorBox error={mut.error} /> : null}
+          {mode === 'register' && (
+            <>
+              <Field label="Prénom" value={firstName} onChangeText={setFirstName} placeholder="Votre prénom" />
+              <Field label="Nom" value={lastName} onChangeText={setLastName} placeholder="Votre nom" />
+            </>
+          )}
+          <Field label="E-mail" value={email} onChangeText={setEmail} placeholder="prenom.nom@emsi-edu.ma" autoCapitalize="none" keyboardType="email-address" />
+          <Field label="Mot de passe" value={password} onChangeText={setPassword} placeholder="••••••••" secureTextEntry />
+          <Btn
+            label={mode === 'login' ? 'Se connecter' : "S'inscrire"}
+            loading={mut.isPending}
+            disabled={!email || !password || (mode === 'register' && (!firstName || !lastName))}
+            onPress={() => mut.mutate(undefined)}
+          />
+          <Pressable onPress={() => setMode(mode === 'login' ? 'register' : 'login')} style={{ marginTop: 14, alignItems: 'center' }}>
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>
+              {mode === 'login' ? 'Pas encore de compte ? S’inscrire' : 'Déjà un compte ? Se connecter'}
+            </Text>
+          </Pressable>
+        </Card>
+        <Text style={[styles.label, { marginTop: 20 }]}>Comptes de démonstration (local)</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {DEMO.map((d) => (
+            <Chip key={d.email} label={`${d.label} · ${d.email}`} icon="user" onPress={() => { setEmail(d.email); setPassword(d.password); mut.mutate({ email: d.email, password: d.password }); }} />
+          ))}
+        </View>
+        <Text style={[styles.muted, { marginTop: 12, fontSize: 12 }]}>
+          Vos fichiers personnels et mots de passe ne vous seront jamais demandés.
+        </Text>
+      </View>
+    </Screen>
+  );
+}
+
+/* ---------------- HOME (étudiant) — forme approuvée par Fahmi ---------------- */
+export function HomeScreen({ nav }: { nav: Nav }) {
+  const user = useAuth((s) => s.user)!;
+  const [q, setQ] = useState('');
+  const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
+  const notifQ = useQuery({ queryKey: ['notifications'], queryFn: () => api.notifications() });
+  const tickets = asArray(ticketsQ.data);
+  const unread = asArray(notifQ.data).filter((n: any) => !n.readAt && !n.isRead).length;
+  const latest = tickets[0];
+  const pendingQuote = tickets.flatMap((t: any) => (t.quotes || []).filter((x: any) => ['PENDING', 'EN_ATTENTE'].includes(String(x.status || '').toUpperCase())).map((x: any) => ({ t, x })))[0]
+    || tickets.find((t: any) => t.status === 'EN_ATTENTE_APPROBATION');
+  const wide = useWide();
+  const openCount = tickets.filter((t: any) => !['RESOLU', 'CLOTURE', 'ANNULE'].includes(t.status)).length;
+  const quick = [
+    { icon: 'ticket', label: 'Mes tickets', meta: `${openCount} en cours`, go: () => nav.setTab('tickets') },
+    { icon: 'calendar', label: 'Rendez-vous', meta: 'Réserver un créneau', go: () => nav.go('appointments') },
+    { icon: 'help', label: "Centre d'aide", meta: 'Guides pas à pas', go: () => nav.go('help') },
+    { icon: 'laptop', label: 'Mon PC', meta: 'Historique réparations', go: () => nav.go('mypc') },
+  ];
+  return (
+    <Screen>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: 22 }}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.muted, fontSize: 14 }}>Bonjour,</Text>
+          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.navy }}>{user.firstName}</Text>
+        </View>
+        <Pressable onPress={() => nav.go('notifications')} accessibilityLabel="Notifications"
+          style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#ECE9DF' }}>
+          <Icon name="bell" size={21} color={colors.navy} />
+          {unread > 0 && (
+            <View style={{ position: 'absolute', top: 8, right: 10, width: 10, height: 10, borderRadius: 5, backgroundColor: colors.teal, borderWidth: 1.5, borderColor: '#fff' }} />
+          )}
+        </Pressable>
+      </View>
+
+      <Text style={{ fontSize: 30, lineHeight: 36, fontWeight: '800', color: colors.navy, marginBottom: 16 }}>
+        Quel problème{'\n'}avez-vous ?
+      </Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 16, paddingHorizontal: 16, marginBottom: 16 }}>
+        <Pressable onPress={() => nav.go('help', { q })} accessibilityLabel="Rechercher">
+          <Icon name="search" size={18} color={colors.muted} />
+        </Pressable>
+        <TextInput
+          value={q} onChangeText={setQ} placeholder="Rechercher un problème…"
+          placeholderTextColor="#9AA7AE" style={{ flex: 1, paddingVertical: 15, fontSize: 15, color: colors.text }}
+          onSubmitEditing={() => nav.go('help', { q })}
+          returnKeyType="search"
+        />
+      </View>
+
+      <View style={{ backgroundColor: colors.navy, borderRadius: 24, padding: 22, marginBottom: 16 }}>
+        <View style={{ alignSelf: 'flex-start', backgroundColor: colors.teal, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>
+          <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 }}>ASSISTANT IA</Text>
+        </View>
+        <Text style={{ color: '#fff', fontSize: 23, fontWeight: '800', marginTop: 14 }}>Diagnostic intelligent</Text>
+        <Text style={{ color: '#A9BECB', marginTop: 6, marginBottom: 18, lineHeight: 21, fontSize: 15 }}>
+          Décrivez le problème, l’IA vous guide étape par étape avant de déranger un technicien.
+        </Text>
+        <Pressable onPress={() => nav.setTab('ai')} style={{ backgroundColor: colors.bg, borderRadius: 14, paddingVertical: 15, alignItems: 'center' }}>
+          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>Commencer le diagnostic</Text>
+        </Pressable>
+      </View>
+
+      {pendingQuote && (
+        <Pressable onPress={() => nav.go('ticket', { id: (pendingQuote as any).t?.id || (pendingQuote as any).id })} style={{ backgroundColor: colors.quoteAmber, borderWidth: 1, borderColor: '#F0D9A8', borderRadius: 20, padding: 16, marginBottom: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+          <Icon name="alert-circle" size={22} color={colors.orange} />
+          <Text style={{ flex: 1, color: '#7A4A08' }}>
+            <Text style={{ fontWeight: '800' }}>Un devis de pièce attend votre décision.</Text> Aucune pièce ne sera remplacée sans votre accord explicite.
+          </Text>
+          <Icon name="chevron-right" size={20} color={colors.orange} />
+        </Pressable>
+      )}
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 16 }}>
+        {quick.map((c) => (
+          <Card key={c.label} onPress={c.go} style={{ width: wide ? '23.5%' : '47.5%', flexGrow: 1, borderRadius: 20, padding: 18 }}>
+            <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: colors.tealSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
+              <Icon name={c.icon} size={21} color={colors.teal} />
+            </View>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.navy }}>{c.label}</Text>
+            <Text style={[styles.muted, { fontSize: 13, marginTop: 3 }]}>{c.meta}</Text>
+          </Card>
+        ))}
+      </View>
+
+      {ticketsQ.isLoading ? <Loading /> : ticketsQ.isError ? <ErrorBox error={ticketsQ.error} retry={() => ticketsQ.refetch()} />
+        : !latest ? (
+          <Empty icon="ticket" title="Aucune demande pour le moment" text="Décrivez votre problème à l’assistant IA ou créez un ticket : c’est gratuit."
+            action={<Btn label="Créer un ticket" icon="plus" onPress={() => nav.go('createTicket')} />} />
+        ) : (
+          <Card onPress={() => nav.go('ticket', { id: latest.id })} style={{ borderRadius: 20, padding: 20, marginBottom: 16 }}>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
+              <Text style={{ flex: 1, fontSize: 17, fontWeight: '800', color: colors.navy }} numberOfLines={2}>{latest.title}</Text>
+              <StatusBadge status={latest.status} />
+            </View>
+            <Text style={[styles.muted, { fontSize: 13, marginTop: 6 }]}>
+              Ticket {latest.code ? `#${String(latest.code).replace(/^#/, '')}` : ''} · {latest.technician ? 'Technicien assigné' : 'En attente d’assignation'} · {timeAgo(latest.updatedAt || latest.createdAt)}
+            </Text>
+            <MiniStepper status={latest.status} />
+          </Card>
+        )}
+      <FreeBanner />
+    </Screen>
+  );
+}
+
+/* ---------------- TICKETS LIST ---------------- */
+const FILTERS = [
+  { key: 'all', label: 'Tous', match: (_: any) => true },
+  { key: 'open', label: 'En cours', match: (t: any) => ['NOUVEAU', 'EN_ANALYSE', 'ASSIGNE', 'EN_COURS'].includes(t.status) },
+  { key: 'waiting', label: 'En attente', match: (t: any) => ['EN_ATTENTE_ETUDIANT', 'EN_ATTENTE_APPROBATION'].includes(t.status) },
+  { key: 'done', label: 'Résolus', match: (t: any) => ['RESOLU', 'CLOTURE'].includes(t.status) },
+];
+export function TicketsScreen({ nav, title = 'Mes tickets' }: { nav: Nav; title?: string }) {
+  const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const q = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
+  const all = asArray(q.data);
+  const list = all.filter(FILTERS.find((f) => f.key === filter)!.match)
+    .filter((t: any) => !search || `${t.title} ${t.code || ''} ${t.category?.name || ''}`.toLowerCase().includes(search.toLowerCase()));
+  return (
+    <Screen title={title} subtitle="Suivez l’avancement de vos demandes, en langage simple.">
+      <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
+        <View style={{ flex: 1 }}><Field placeholder="Rechercher un ticket…" value={search} onChangeText={setSearch} /></View>
+        <Btn label="Nouveau" icon="plus" onPress={() => nav.go('createTicket')} style={{ alignSelf: 'flex-start' }} />
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
+        {FILTERS.map((f) => <Chip key={f.key} label={`${f.label} (${all.filter(f.match).length})`} active={filter === f.key} onPress={() => setFilter(f.key)} />)}
+      </ScrollView>
+      {q.isLoading ? <Loading /> : q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} />
+        : list.length === 0 ? <Empty icon="ticket" title="Aucun ticket ici" text="Rien dans cette catégorie pour le moment." action={<Btn label="Créer un ticket" icon="plus" onPress={() => nav.go('createTicket')} />} />
+        : list.map((t: any) => <TicketCard key={t.id} ticket={t} onPress={() => nav.go('ticket', { id: t.id })} />)}
+    </Screen>
+  );
+}
+
+/* ---------------- CREATE TICKET ---------------- */
+export function CreateTicketScreen({ nav }: { nav: Nav }) {
+  const qc = useQueryClient();
+  const catsQ = useQuery({ queryKey: ['categories'], queryFn: () => api.categories() });
+  const devQ = useQuery({ queryKey: ['devices'], queryFn: () => api.devices() });
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [categoryId, setCategoryId] = useState<string | null>(null);
+  const [deviceId, setDeviceId] = useState<string | null>(null);
+  const [severity, setSeverity] = useState(3);
+  const [urgency, setUrgency] = useState(3);
+  const [impact, setImpact] = useState(3);
+  const [hasAlternative, setHasAlternative] = useState(false);
+  const [deadline, setDeadline] = useState('');
+  const [image, setImage] = useState<any>(null);
+  const [result, setResult] = useState<any>(null);
+  const [warn, setWarn] = useState('');
+
+  const pick = async () => {
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    if (!r.canceled && r.assets?.[0]) setImage(r.assets[0]);
+  };
+  const mut = useMutation({
+    mutationFn: async () => {
+      const t: any = await api.createTicket({
+        title, description, categoryId, deviceId: deviceId || undefined,
+        severity, academicUrgency: urgency, studyImpact: impact, hasAlternative,
+        deadlineAt: deadline ? new Date(deadline).toISOString() : undefined,
+      });
+      const ticket = t.ticket || t;
+      if (image && ticket?.id) {
+        try { await api.uploadAttachment(ticket.id, image); }
+        catch { setWarn('Ticket créé, mais la capture n’a pas pu être jointe. Vous pourrez la renvoyer au technicien.'); }
+      }
+      return ticket;
+    },
+    onSuccess: (t) => { setResult(t); invalidate(qc, ['tickets', 'dashboard']); },
+  });
+
+  if (result) {
+    return (
+      <Screen title="Demande envoyée ✓" nav={nav}>
+        <SuccessBox text="Votre ticket est créé. Un technicien va l’analyser : le diagnostic et la main-d’œuvre sont gratuits." />
+        <Card>
+          <Text style={styles.cardTitle}>{result.title || title}</Text>
+          <View style={styles.badgeRow}>
+            <StatusBadge status={result.status || 'NOUVEAU'} />
+            <PriorityBadge ticket={result} />
+          </View>
+          {result.priorityJustification ? <Text style={[styles.muted, { marginTop: 10 }]}>{result.priorityJustification}</Text> : null}
+          {warn ? <Text style={{ color: colors.orange, marginTop: 8 }}>{warn}</Text> : null}
+        </Card>
+        <View style={{ gap: 10, marginTop: 16 }}>
+          <Btn label="Voir mon ticket" icon="ticket" onPress={() => nav.go('ticket', { id: result.id })} />
+          <Btn label="Retour à l’accueil" variant="ghost" onPress={() => { nav.back(); nav.setTab('home'); }} />
+        </View>
+      </Screen>
+    );
+  }
+  return (
+    <Screen title="Nouveau ticket" subtitle="Décrivez le problème de votre PC personnel. Réponse d’un technicien, sans frais." nav={nav}>
+      <FreeBanner />
+      {mut.isError ? <ErrorBox error={mut.error} /> : null}
+      <Card>
+        <Field label="Titre du problème *" value={title} onChangeText={setTitle} placeholder="Ex. : Mon PC ne démarre plus" />
+        <Field label="Description *" value={description} onChangeText={setDescription} multiline placeholder="Depuis quand ? Que se passe-t-il exactement ? Message d’erreur éventuel…" />
+        <Text style={styles.label}>Catégorie *</Text>
+        {catsQ.isLoading ? <Loading /> : catsQ.isError ? <ErrorBox error={catsQ.error} retry={() => catsQ.refetch()} /> : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+            {asArray(catsQ.data).map((c: any) => <Chip key={c.id} label={c.name} active={categoryId === c.id} onPress={() => setCategoryId(c.id)} />)}
+          </View>
+        )}
+        <Text style={styles.label}>Mon PC concerné (optionnel)</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+          <Chip label="Aucun / non précisé" active={!deviceId} onPress={() => setDeviceId(null)} />
+          {asArray(devQ.data).map((d: any) => <Chip key={d.id} label={`${d.brand || ''} ${d.model || d.name || 'PC'}`.trim()} active={deviceId === d.id} onPress={() => setDeviceId(d.id)} />)}
+        </View>
+        <Stepper label="Gravité du problème" hint="1 = gêne légère · 5 = PC inutilisable" value={severity} onChange={setSeverity} />
+        <Stepper label="Urgence académique" hint="Examen, rendu ou soutenance proche ?" value={urgency} onChange={setUrgency} />
+        <Stepper label="Impact sur vos études" hint="1 = faible · 5 = je ne peux plus travailler" value={impact} onChange={setImpact} />
+        <ToggleRow label="J’ai un autre moyen de travailler" hint="Autre PC, salle informatique, etc." value={hasAlternative} onChange={setHasAlternative} />
+        <View style={{ height: 12 }} />
+        <Field label="Échéance (optionnel, AAAA-MM-JJ)" value={deadline} onChangeText={setDeadline} placeholder="2026-12-30" />
+        <Btn label={image ? `Capture jointe : ${image.fileName || 'image'}` : 'Joindre une capture d’écran'} variant="ghost" icon="image" onPress={pick} />
+        {image ? <Image source={{ uri: image.uri }} style={{ width: '100%', height: 180, borderRadius: 12, marginTop: 12 }} resizeMode="cover" /> : null}
+        <View style={{ height: 16 }} />
+        <Btn label="Envoyer ma demande" icon="send" loading={mut.isPending} disabled={!title.trim() || !description.trim() || !categoryId} onPress={() => mut.mutate()} />
+      </Card>
+    </Screen>
+  );
+}
+
+/* ---------------- TICKET DETAIL ---------------- */
+const ALL_STATUSES = Object.keys(statusMeta('NOUVEAU') ? {
+  NOUVEAU: 1, EN_ANALYSE: 1, ASSIGNE: 1, EN_COURS: 1, EN_ATTENTE_ETUDIANT: 1,
+  EN_ATTENTE_APPROBATION: 1, RESOLU: 1, CLOTURE: 1, ANNULE: 1,
+} : {});
+
+export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
+  const qc = useQueryClient();
+  const user = useAuth((s) => s.user)!;
+  const isStaff = user.role !== 'STUDENT';
+  const id = params.id;
+  const q = useQuery({ queryKey: ['ticket', id], queryFn: () => api.ticket(id) });
+  const techsQ = useQuery({ queryKey: ['technicians'], queryFn: () => api.technicians(), enabled: user.role === 'ADMIN' });
+  const [msg, setMsg] = useState('');
+  const [rating, setRating] = useState(0);
+  const [comment, setComment] = useState('');
+  const [confirm, setConfirm] = useState<any>(null);
+  const [quote, setQuote] = useState({ partName: '', description: '', priceMad: '', isEstimate: true });
+  const [repair, setRepair] = useState({ summary: '', partReplaced: '' });
+  const [notice, setNotice] = useState('');
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['ticket', id] }); invalidate(qc, ['tickets', 'dashboard', 'notifications']); };
+  const act = useMutation({ mutationFn: (fn: () => Promise<any>) => fn(), onSuccess: () => { setConfirm(null); setNotice('Action enregistrée ✓'); refresh(); } });
+
+  if (q.isLoading) return <Screen title="Ticket" nav={nav}><Loading /></Screen>;
+  if (q.isError) return <Screen title="Ticket" nav={nav}><ErrorBox error={q.error} retry={() => q.refetch()} /></Screen>;
+  const t: any = q.data?.ticket || q.data;
+  const meta = statusMeta(t.status);
+  const quotes = t.quotes || t.partQuotes || [];
+  const messages = t.messages || [];
+  const history = t.history || [];
+  const closed = ['CLOTURE', 'ANNULE'].includes(t.status);
+
+  return (
+    <Screen nav={nav} title={t.code || 'Ticket'} subtitle={t.title}>
+      {notice ? <SuccessBox text={notice} /> : null}
+      {act.isError ? <ErrorBox error={act.error} /> : null}
+      <Card>
+        <View style={styles.badgeRow}>
+          <StatusBadge status={t.status} />
+          <PriorityBadge ticket={t} />
+          {t.category?.name ? <Badge label={t.category.name} color={colors.primary} bg={colors.accentSoft} /> : null}
+          {t.isOverdue ? <Badge label="⚠ Délai dépassé" color="#fff" bg={colors.red} /> : null}
+        </View>
+        <MiniStepper status={t.status} />
+        <Text style={{ marginTop: 12, color: colors.text, lineHeight: 21 }}>{meta.explain}</Text>
+        <Text style={[styles.muted, { marginTop: 4 }]}><Text style={{ fontWeight: '700', color: colors.text }}>Ce qui se passe ensuite : </Text>{meta.next}</Text>
+        <Text style={[styles.muted, { marginTop: 10 }]}>{t.description}</Text>
+        {t.priorityJustification ? <Text style={[styles.muted, { marginTop: 8, fontSize: 13 }]}>Priorité : {t.priorityJustification}</Text> : null}
+        <View style={{ marginTop: 10, gap: 2 }}>
+          {t.student ? <Text style={styles.muted}>Étudiant : {fullName(t.student)}{t.student.email ? ` · ${t.student.email}` : ''}</Text> : null}
+          <Text style={styles.muted}>Technicien : {t.technician ? fullName(t.technician) : 'pas encore assigné'}</Text>
+          {t.device ? <Text style={styles.muted}>PC : {[t.device.brand, t.device.model, t.device.os].filter(Boolean).join(' · ')}</Text> : null}
+          <Text style={styles.muted}>Créé le {fmtDate(t.createdAt)}</Text>
+        </View>
+        {(t.attachments || []).length > 0 && (
+          <View style={{ marginTop: 10, gap: 4 }}>
+            <Text style={styles.label}>Pièces jointes</Text>
+            {t.attachments.map((a: any, i: number) => (
+              <Text key={a.id || i} style={styles.muted}>📎 {a.fileName || a.name || a.url || `Fichier ${i + 1}`}</Text>
+            ))}
+          </View>
+        )}
+      </Card>
+
+      {quotes.map((quoteItem: any) => {
+        const pending = ['PENDING', 'EN_ATTENTE'].includes(String(quoteItem.status || '').toUpperCase());
+        return (
+          <View key={quoteItem.id} style={{ marginTop: 16, backgroundColor: colors.navy, borderRadius: 24, padding: 22 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={{ flex: 1, color: '#fff', fontSize: 17, fontWeight: '800' }}>
+                {user.role === 'STUDENT' ? "Devis pièce — vu par l'étudiant" : 'Devis pièce'}
+              </Text>
+              <Badge label={pending ? 'EN ATTENTE' : String(quoteItem.status || '').toUpperCase()} color="#fff" bg={pending ? colors.orange : colors.teal} />
+            </View>
+            {quoteItem.description ? <Text style={{ color: '#A9BECB', marginTop: 8, lineHeight: 20 }}>{quoteItem.description}</Text> : null}
+            <View style={{ marginTop: 16, gap: 12 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+                <Text style={{ color: '#D7E2EA', flex: 1 }}>{quoteItem.partName}{quoteItem.isEstimate ? ' (estimatif)' : ''}</Text>
+                <Text style={{ color: '#fff', fontWeight: '800' }}>{quoteItem.priceMad} MAD</Text>
+              </View>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+                <Text style={{ color: '#D7E2EA', flex: 1 }}>Diagnostic + main-d’œuvre</Text>
+                <Text style={{ color: '#fff', fontWeight: '800' }}>0 MAD</Text>
+              </View>
+              <View style={{ borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.22)', paddingTop: 12, flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
+                <Text style={{ color: '#fff', fontWeight: '800' }}>Total à payer</Text>
+                <Text style={{ color: '#fff', fontWeight: '800' }}>{quoteItem.priceMad} MAD</Text>
+              </View>
+            </View>
+            {pending && user.role === 'STUDENT' && (
+              <View style={{ flexDirection: 'row', gap: 12, marginTop: 18 }}>
+                <Pressable style={{ flex: 1, backgroundColor: colors.teal, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}
+                  onPress={() => setConfirm({
+                    title: 'Accepter ce devis ?', text: `Vous acceptez le remplacement de « ${quoteItem.partName} » pour ${quoteItem.priceMad} MAD (main-d’œuvre : 0 MAD, gratuite).`,
+                    confirmLabel: 'Oui, j’accepte', run: () => act.mutate(() => api.quoteDecision(quoteItem.id, 'ACCEPTED')),
+                  })}>
+                  <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15 }}>Accepter</Text>
+                </Pressable>
+                <Pressable style={{ flex: 1, borderWidth: 1, borderColor: 'rgba(255,255,255,0.45)', borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}
+                  onPress={() => setConfirm({
+                    title: 'Refuser ce devis ?', text: 'La pièce ne sera pas remplacée. Le diagnostic et l’aide logicielle restent gratuits.',
+                    confirmLabel: 'Oui, refuser', danger: true, run: () => act.mutate(() => api.quoteDecision(quoteItem.id, 'REJECTED')),
+                  })}>
+                  <Text style={{ color: '#fff', fontWeight: '700', fontSize: 15 }}>Refuser</Text>
+                </Pressable>
+              </View>
+            )}
+            <Text style={{ color: '#8FA9BC', fontSize: 13, lineHeight: 19, marginTop: 16 }}>
+              Aucun remplacement sans l’accord explicite de l’étudiant.
+              {quoteItem.isEstimate ? ' Prix estimatif confirmé par le technicien avant tout remplacement.' : ''}
+              {' '}Main-d’œuvre : 0 MAD (gratuite).
+            </Text>
+          </View>
+        );
+      })}
+
+      {isStaff && !closed && (
+        <Card style={{ marginTop: 16 }}>
+          <Text style={styles.h2}>Actions technicien</Text>
+          <Text style={[styles.label, { marginTop: 12 }]}>Changer le statut</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {ALL_STATUSES.map((s) => (
+              <Chip key={s} label={statusMeta(s).label} active={t.status === s} onPress={() => t.status !== s && act.mutate(() => api.ticketStatus(id, s))} />
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
+            {!t.technician && user.role === 'TECHNICIAN' ? <Btn label="Prendre ce ticket" icon="check" loading={act.isPending} onPress={() => act.mutate(() => api.claim(id))} /> : null}
+            <Btn label="Demander une session à distance" variant="ghost" icon="monitor" onPress={() => setConfirm({
+              title: 'Assistance à distance', text: 'Une demande sera envoyée à l’étudiant. La session n’a lieu qu’avec son accord explicite.',
+              confirmLabel: 'Envoyer la demande', run: () => act.mutate(() => api.remoteSession(id)),
+            })} />
+          </View>
+          {user.role === 'ADMIN' && (
+            <>
+              <Text style={[styles.label, { marginTop: 14 }]}>Assigner à un technicien</Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {asArray(techsQ.data).map((tech: any) => (
+                  <Chip key={tech.id} label={`${fullName(tech)}${tech.isAvailable === false ? ' (indisponible)' : ''}`} active={t.technician?.id === tech.id}
+                    onPress={() => act.mutate(() => api.assign(id, tech.id))} />
+                ))}
+              </View>
+            </>
+          )}
+          <Text style={[styles.h2, { marginTop: 20, marginBottom: 10 }]}>Proposer un devis de pièce</Text>
+          <Field label="Nom de la pièce" value={quote.partName} onChangeText={(v: string) => setQuote({ ...quote, partName: v })} placeholder="Ex. : SSD 512 Go" />
+          <Field label="Description" value={quote.description} onChangeText={(v: string) => setQuote({ ...quote, description: v })} placeholder="Pourquoi cette pièce ?" />
+          <Field label="Prix de la pièce (MAD)" value={quote.priceMad} onChangeText={(v: string) => setQuote({ ...quote, priceMad: v })} keyboardType="numeric" placeholder="450" />
+          <ToggleRow label="Prix estimatif" hint="À confirmer avant remplacement" value={quote.isEstimate} onChange={(v: boolean) => setQuote({ ...quote, isEstimate: v })} />
+          <Text style={[styles.muted, { marginVertical: 8 }]}>Main-d’œuvre : 0 MAD (gratuite) — l’étudiant doit accepter avant tout remplacement.</Text>
+          <Btn label="Envoyer le devis" icon="send" loading={act.isPending} disabled={!quote.partName || !quote.priceMad}
+            onPress={() => act.mutate(() => api.createQuote(id, { partName: quote.partName, description: quote.description, priceMad: Number(quote.priceMad), isEstimate: quote.isEstimate }))} />
+          <Text style={[styles.h2, { marginTop: 20, marginBottom: 10 }]}>Enregistrer la réparation</Text>
+          <Field label="Résumé de l’intervention" value={repair.summary} onChangeText={(v: string) => setRepair({ ...repair, summary: v })} multiline placeholder="Ce qui a été fait…" />
+          <Field label="Pièce remplacée (si applicable)" value={repair.partReplaced} onChangeText={(v: string) => setRepair({ ...repair, partReplaced: v })} placeholder="Optionnel" />
+          <Btn label="Enregistrer la réparation" icon="wrench" variant="accent" loading={act.isPending} disabled={!repair.summary}
+            onPress={() => act.mutate(() => api.repair(id, { summary: repair.summary, partReplaced: repair.partReplaced || undefined }))} />
+        </Card>
+      )}
+
+      <SectionTitle>Messages</SectionTitle>
+      {messages.length === 0 ? <Empty icon="message" title="Aucun message" text={isStaff ? 'Écrivez la première note / réponse.' : 'Le technicien vous écrira ici. Vous pouvez aussi poser une question.'} /> : (
+        <View style={{ gap: 10 }}>
+          {messages.map((m: any) => {
+            const mine = m.author?.id === user.id || m.authorId === user.id || m.senderId === user.id;
+            const authorRole = m.author?.role || m.authorRole;
+            return (
+              <View key={m.id} style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '88%', backgroundColor: mine ? colors.navy : '#fff', borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 12 }}>
+                <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginBottom: 4 }}>
+                  <Text style={{ fontWeight: '700', fontSize: 12, color: mine ? '#BFD3E4' : colors.muted }}>{m.author ? fullName(m.author) : mine ? 'Vous' : 'SmartTech'}</Text>
+                  {authorRole === 'TECHNICIAN' ? <Badge label="Technicien" color={colors.accent} bg={colors.accentSoft} /> : null}
+                </View>
+                <Text style={{ color: mine ? '#fff' : colors.text, lineHeight: 20 }}>{m.body || m.content}</Text>
+                <Text style={{ fontSize: 11, color: mine ? '#9FB6C9' : colors.muted, marginTop: 4 }}>{fmtDate(m.createdAt)}</Text>
+              </View>
+            );
+          })}
+        </View>
+      )}
+      {!closed && (
+        <View style={{ flexDirection: 'row', gap: 8, marginTop: 12, alignItems: 'flex-start' }}>
+          <View style={{ flex: 1 }}><Field placeholder={isStaff ? 'Note / réponse à l’étudiant…' : 'Écrire au technicien…'} value={msg} onChangeText={setMsg} multiline /></View>
+          <Btn label="Envoyer" icon="send" loading={act.isPending} disabled={!msg.trim()}
+            onPress={() => act.mutate(async () => { const r = await api.ticketMessage(id, msg.trim()); setMsg(''); return r; })} />
+        </View>
+      )}
+
+      {t.status === 'RESOLU' && user.role === 'STUDENT' && !t.feedback && (
+        <Card style={{ marginTop: 16 }}>
+          <Text style={styles.h2}>Tout fonctionne ?</Text>
+          <Text style={[styles.muted, { marginVertical: 8 }]}>Votre avis aide à améliorer le service (gratuit, toujours).</Text>
+          <Stars value={rating} onChange={setRating} />
+          <View style={{ height: 12 }} />
+          <Field label="Commentaire (optionnel)" value={comment} onChangeText={setComment} placeholder="Merci !" />
+          <Btn label="Envoyer mon avis" disabled={!rating} loading={act.isPending}
+            onPress={() => act.mutate(() => api.feedback(id, rating, comment || undefined))} />
+        </Card>
+      )}
+      {t.feedback ? (
+        <Card style={{ marginTop: 16 }}>
+          <Text style={styles.h2}>Avis de l’étudiant</Text>
+          <View style={{ marginVertical: 8 }}><Stars value={t.feedback.rating || 0} /></View>
+          {t.feedback.comment ? <Text style={styles.muted}>{t.feedback.comment}</Text> : null}
+        </Card>
+      ) : null}
+
+      {history.length > 0 && (
+        <>
+          <SectionTitle>Historique</SectionTitle>
+          <Card>
+            {history.map((h: any, i: number) => (
+              <View key={h.id || i} style={{ flexDirection: 'row', gap: 12, paddingVertical: 8, borderBottomWidth: i < history.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
+                <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent, marginTop: 5 }} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.text, fontWeight: '600' }}>{h.toStatus ? statusMeta(h.toStatus).label : h.action || h.note || 'Mise à jour'}</Text>
+                  {h.note && h.toStatus ? <Text style={styles.muted}>{h.note}</Text> : null}
+                  <Text style={[styles.muted, { fontSize: 12 }]}>{fmtDate(h.createdAt)}{h.actor ? ` · ${fullName(h.actor)}` : ''}</Text>
+                </View>
+              </View>
+            ))}
+          </Card>
+        </>
+      )}
+
+      {!closed && user.role === 'STUDENT' && (
+        <View style={{ marginTop: 20 }}>
+          <Btn label="Annuler ce ticket" variant="ghost" icon="x" onPress={() => setConfirm({
+            title: 'Annuler ce ticket ?', text: 'La demande sera fermée. Vous pourrez en créer une nouvelle à tout moment.',
+            confirmLabel: 'Oui, annuler', danger: true, run: () => act.mutate(() => api.ticketStatus(id, 'ANNULE')),
+          })} />
+        </View>
+      )}
+      <Confirm visible={!!confirm} title={confirm?.title} text={confirm?.text} confirmLabel={confirm?.confirmLabel}
+        danger={confirm?.danger} loading={act.isPending} onCancel={() => setConfirm(null)} onConfirm={() => confirm?.run()} />
+    </Screen>
+  );
+}
+
+/* ---------------- ASSISTANT IA ---------------- */
+interface AiMsg { from: 'user' | 'ai'; text: string; article?: any; confidence?: number; classification?: string; steps?: string[]; questions?: string[] }
+export function AiScreen({ nav }: { nav: Nav }) {
+  const qc = useQueryClient();
+  const [msgs, setMsgs] = useState<AiMsg[]>([{ from: 'ai', text: 'Bonjour ! Décrivez le problème de votre PC (ou joignez une capture). Je vous guide étape par étape, gratuitement.' }]);
+  const [input, setInput] = useState('');
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [image, setImage] = useState<any>(null);
+  const [doneSteps, setDoneSteps] = useState<Record<string, boolean>>({});
+  const [voiceNote, setVoiceNote] = useState('');
+  const [ended, setEnded] = useState<'' | 'resolved' | 'escalated'>('');
+  const scrollRef = useRef<any>(null);
+  const push = (m: AiMsg) => setMsgs((prev) => [...prev, m]);
+
+  const start = useMutation({
+    mutationFn: (problem: string) => api.aiDiagnosis(problem),
+    onSuccess: (d: any) => {
+      setSessionId(d.session?.id || d.id);
+      push({
+        from: 'ai',
+        text: d.message || 'Voici ce que je propose.',
+        article: d.article, confidence: d.session?.confidence, classification: d.session?.classification,
+        steps: d.article?.stepsList || [], questions: d.questions || [],
+      });
+    },
+    onError: (e: any) => push({ from: 'ai', text: `Je n’ai pas pu analyser (${e.message}). Vous pouvez créer un ticket directement : un technicien prendra le relais.` }),
+  });
+  const answer = useMutation({
+    mutationFn: (a: string) => api.aiAnswer(sessionId!, a),
+    onSuccess: (d: any) => push({
+      from: 'ai', text: d.message || d.reply || 'Merci pour la précision. Voici la suite.',
+      article: d.article, steps: d.article?.stepsList || [], questions: d.questions || [],
+      confidence: d.session?.confidence, classification: d.session?.classification,
+    }),
+    onError: (e: any) => push({ from: 'ai', text: `Réponse non enregistrée (${e.message}). Continuez les étapes ou transférez à un technicien.` }),
+  });
+  const resolve = useMutation({
+    mutationFn: () => (sessionId ? api.aiAnswer(sessionId, 'Problème résolu grâce au guide', true) : Promise.resolve(null)),
+    onSuccess: () => { setEnded('resolved'); push({ from: 'ai', text: 'Parfait, problème résolu sans ticket 🎉 Si ça réapparaît, revenez me voir.' }); },
+    onError: () => { setEnded('resolved'); push({ from: 'ai', text: 'Parfait, problème résolu 🎉' }); },
+  });
+  const escalate = useMutation({
+    mutationFn: async () => {
+      if (!sessionId) throw new Error('Commencez d’abord le diagnostic.');
+      const d: any = await api.aiEscalate(sessionId);
+      const ticket = d.ticket || d;
+      if (image && ticket?.id) { try { await api.uploadAttachment(ticket.id, image); } catch { /* capture optionnelle */ } }
+      return ticket;
+    },
+    onSuccess: (ticket: any) => {
+      setEnded('escalated'); invalidate(qc, ['tickets', 'notifications']);
+      push({ from: 'ai', text: 'C’est transféré à un technicien avec tout le contexte du diagnostic. Vous suivez l’avancement dans votre ticket.' });
+      if (ticket?.id) nav.go('ticket', { id: ticket.id });
+    },
+    onError: (e: any) => push({ from: 'ai', text: `Transfert impossible (${e.message}). Créez un ticket manuellement, c’est gratuit.` }),
+  });
+
+  const send = (text?: string) => {
+    const problem = (text ?? input).trim();
+    if (!problem) return;
+    push({ from: 'user', text: image && !sessionId ? `${problem}\n📎 Capture jointe : ${image.fileName || 'image'}` : problem });
+    setInput('');
+    if (!sessionId) start.mutate(image ? `${problem} (capture d’écran jointe : ${image.fileName || 'image'})` : problem);
+    else answer.mutate(problem);
+  };
+  const pick = async () => {
+    const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    if (!r.canceled && r.assets?.[0]) setImage(r.assets[0]);
+  };
+  const voice = () => {
+    const SR = Platform.OS === 'web' ? ((globalThis as any).SpeechRecognition || (globalThis as any).webkitSpeechRecognition) : null;
+    if (!SR) { setVoiceNote('Dictée vocale non disponible sur cet appareil/navigateur — écrivez le problème, c’est aussi efficace.'); return; }
+    const rec = new SR();
+    rec.lang = 'fr-FR';
+    rec.onresult = (e: any) => setInput(e.results[0][0].transcript);
+    rec.onerror = () => setVoiceNote('Dictée interrompue, réessayez ou écrivez le problème.');
+    rec.start();
+    setVoiceNote('🎙️ Écoute en cours… parlez maintenant.');
+  };
+  const busy = start.isPending || answer.isPending;
+  const lastAi = [...msgs].reverse().find((m) => m.from === 'ai');
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ScrollView ref={scrollRef} onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: true })}
+        contentContainerStyle={{ padding: 20, width: '100%', maxWidth: 860, alignSelf: 'center' }}>
+        <Text style={styles.h1}>Assistant IA</Text>
+        <Text style={styles.subtitle}>Diagnostic guidé · réponses issues de la base de connaissances validée</Text>
+        <View style={{ gap: 12 }}>
+          {msgs.map((m, i) => m.from === 'user' ? (
+            <View key={i} style={{ alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: colors.navy, borderRadius: 20, borderBottomRightRadius: 6, padding: 16 }}>
+              <Text style={{ color: '#fff', lineHeight: 20 }}>{m.text}</Text>
+            </View>
+          ) : (
+            <View key={i} style={{ alignSelf: 'flex-start', maxWidth: '92%', backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 20, padding: 18, width: m.steps?.length ? '92%' : undefined }}>
+              <Text style={{ color: colors.teal, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginBottom: 8 }}>
+                {m.article ? `IA · SOURCE : ${String(m.article.title || 'BASE VALIDÉE').toUpperCase()}` : 'IA'}
+              </Text>
+              <Text style={{ color: colors.text, lineHeight: 21, fontSize: 15 }}>{m.text}</Text>
+              {m.confidence != null ? (
+                <Text style={{ color: colors.muted, fontSize: 13, marginTop: 8 }}>
+                  {Number(m.confidence) >= 0.7 ? 'Confiance élevée' : Number(m.confidence) >= 0.4 ? 'Confiance moyenne' : 'Confiance faible'}
+                  {m.article ? ' · solution validée par les techniciens' : ' · suggestion IA à vérifier'}
+                  {' '}({Math.round(Number(m.confidence) * (Number(m.confidence) <= 1 ? 100 : 1))} %)
+                </Text>
+              ) : null}
+              {m.classification ? <Text style={{ color: colors.muted, fontSize: 12, marginTop: 4 }}>Classification : {String(m.classification)}</Text> : null}
+              {m.article ? (
+                <Pressable onPress={() => nav.go('article', { article: m.article })} style={{ marginTop: 12, backgroundColor: colors.greenSoft, borderRadius: 14, padding: 12 }}>
+                  <Text style={{ color: colors.green, fontWeight: '800', fontSize: 13 }}>✓ Solution validée par un technicien</Text>
+                  <Text style={{ color: colors.text, marginTop: 2 }}>Source : {m.article.title}</Text>
+                </Pressable>
+              ) : m.classification ? (
+                <Text style={[styles.muted, { fontSize: 12, marginTop: 8 }]}>Suggestion IA non validée : vérifiez avant d’appliquer, ou transférez à un technicien.</Text>
+              ) : null}
+              {(m.steps || []).length > 0 && (
+                <View style={{ marginTop: 12, gap: 8 }}>
+                  {m.steps!.map((s: string, si: number) => {
+                    const key = `${i}-${si}`;
+                    const done = !!doneSteps[key];
+                    const label = typeof s === 'string' ? s : (s as any).text || JSON.stringify(s);
+                    return (
+                      <View key={key} style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderLeftWidth: 4, borderLeftColor: colors.teal, borderRadius: 16, padding: 16 }}>
+                        <Text style={{ fontWeight: '800', color: colors.navy, fontSize: 15, marginBottom: 6 }}>Étape {si + 1}</Text>
+                        <Text style={{ color: colors.text, lineHeight: 21, textDecorationLine: done ? 'line-through' : 'none' }}>{label}</Text>
+                        <Pressable onPress={() => setDoneSteps({ ...doneSteps, [key]: !done })}
+                          style={{ alignSelf: 'flex-start', marginTop: 12, backgroundColor: done ? colors.navy : colors.teal, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 9 }}>
+                          <Text style={{ color: '#fff', fontWeight: '800' }}>{done ? 'Fait ✓' : 'Fait'}</Text>
+                        </Pressable>
+                      </View>
+                    );
+                  })}
+                </View>
+              )}
+              {(m.questions || []).length > 0 && i === msgs.length - 1 && !ended && (
+                <View style={{ marginTop: 12, gap: 8 }}>
+                  {m.questions!.map((qq: string, qi: number) => (
+                    <View key={qi}>
+                      <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>{typeof qq === 'string' ? qq : (qq as any).text}</Text>
+                      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                        {['Oui', 'Non', 'Je ne sais pas'].map((a) => <Chip key={a} label={a} onPress={() => send(`${typeof qq === 'string' ? qq : ''} → ${a}`)} />)}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </View>
+          ))}
+          {busy && <Text style={styles.muted}>L’assistant analyse…</Text>}
+        </View>
+
+        {sessionId && !ended && (
+          <View style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 20, padding: 18, marginTop: 16, maxWidth: '92%' }}>
+            <Text style={{ color: colors.teal, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginBottom: 8 }}>IA</Text>
+            <Text style={{ color: colors.text, lineHeight: 21, fontSize: 15 }}>
+              Si le problème persiste, je crée le ticket avec tout le diagnostic et je le transfère à un technicien — vous n’aurez rien à réexpliquer.
+            </Text>
+          </View>
+        )}
+        {sessionId && !ended && (
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+            <Btn label="Problème résolu" variant="success" icon="check-circle" loading={resolve.isPending} onPress={() => resolve.mutate()} style={{ flex: 1, minWidth: 180 }} />
+            <Btn label="Transférer à un technicien" icon="users" loading={escalate.isPending} onPress={() => escalate.mutate()} style={{ flex: 1, minWidth: 200 }} />
+          </View>
+        )}
+        {ended === 'resolved' && <View style={{ marginTop: 16 }}><Btn label="Retour à l’accueil" variant="ghost" onPress={() => nav.setTab('home')} /></View>}
+        {!sessionId && (
+          <Pressable onPress={() => nav.go('createTicket')} style={{ marginTop: 16, alignItems: 'center' }}>
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>Je préfère créer un ticket directement</Text>
+          </Pressable>
+        )}
+        <View style={{ height: 16 }} />
+      </ScrollView>
+
+      <View style={{ backgroundColor: colors.bg, paddingHorizontal: 16, paddingBottom: 16, paddingTop: 6 }}>
+        <View style={{ width: '100%', maxWidth: 860, alignSelf: 'center' }}>
+          {image ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+              <Image source={{ uri: image.uri }} style={{ width: 44, height: 44, borderRadius: 8 }} />
+              <Text style={[styles.muted, { flex: 1 }]} numberOfLines={1}>{image.fileName || 'Capture jointe'} — envoyée au technicien si transfert</Text>
+              <Pressable onPress={() => setImage(null)}><Icon name="x" size={18} color={colors.muted} /></Pressable>
+            </View>
+          ) : null}
+          {voiceNote ? <Text style={[styles.muted, { fontSize: 12, marginBottom: 6 }]}>{voiceNote}</Text> : null}
+          <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 999, paddingLeft: 10, paddingRight: 6, paddingVertical: 6 }}>
+            <Pressable onPress={pick} accessibilityLabel="Joindre une capture" style={{ padding: 8 }}><Icon name="plus" size={22} color={colors.muted} /></Pressable>
+            <Pressable onPress={voice} accessibilityLabel="Dictée vocale" style={{ padding: 8 }}><Icon name="mic" size={20} color={colors.muted} /></Pressable>
+            <TextInput value={input} onChangeText={setInput} placeholder="Décrivez votre problème…"
+              placeholderTextColor="#8A979E" multiline
+              style={{ flex: 1, paddingHorizontal: 6, paddingVertical: 10, fontSize: 15, color: colors.text, maxHeight: 110 }}
+              onSubmitEditing={() => send()} />
+            <Pressable onPress={() => send()} disabled={!input.trim() || busy} accessibilityLabel="Envoyer"
+              style={{ backgroundColor: colors.navy, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', opacity: input.trim() ? 1 : 0.55 }}>
+              <Icon name="send" size={18} color="#fff" />
+            </Pressable>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+}
+
+/* ---------------- RENDEZ-VOUS ---------------- */
+const SLOT_HOURS = [9, 10, 11, 14, 15, 16];
+function nextDays(n: number) {
+  const days: Date[] = [];
+  const d = new Date(); d.setHours(0, 0, 0, 0);
+  while (days.length < n) { d.setDate(d.getDate() + 1); if (d.getDay() !== 0) days.push(new Date(d)); }
+  return [new Date(), ...days].slice(0, n);
+}
+export function AppointmentsScreen({ nav }: { nav: Nav }) {
+  const qc = useQueryClient();
+  const user = useAuth((s) => s.user)!;
+  const apptsQ = useQuery({ queryKey: ['appointments'], queryFn: () => api.appointments() });
+  const techsQ = useQuery({ queryKey: ['technicians'], queryFn: () => api.technicians() });
+  const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets(), enabled: user.role === 'STUDENT' });
+  const [techId, setTechId] = useState<string | null>(null);
+  const [ticketId, setTicketId] = useState<string | null>(null);
+  const [slot, setSlot] = useState<Date | null>(null);
+  const [confirm, setConfirm] = useState<any>(null);
+  const [rescheduleId, setRescheduleId] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
+  const refresh = () => invalidate(qc, ['appointments', 'notifications']);
+
+  const book = useMutation({
+    mutationFn: async () => {
+      const startsAt = slot!.toISOString();
+      const endsAt = new Date(slot!.getTime() + 3600_000).toISOString();
+      if (rescheduleId) {
+        try { return await api.updateAppointment(rescheduleId, { startsAt, endsAt, status: 'CONFIRME' }); }
+        catch {
+          const created = await api.createAppointment({ technicianId: techId, ticketId: ticketId || undefined, startsAt, endsAt });
+          await api.updateAppointment(rescheduleId, { status: 'ANNULE' }).catch(() => null);
+          return created;
+        }
+      }
+      return api.createAppointment({ technicianId: techId, ticketId: ticketId || undefined, startsAt, endsAt });
+    },
+    onSuccess: () => { setNotice(rescheduleId ? 'Rendez-vous déplacé ✓' : 'Rendez-vous réservé ✓ Vous recevrez une notification de rappel.'); setSlot(null); setRescheduleId(null); refresh(); },
+  });
+  const cancel = useMutation({
+    mutationFn: (id: string) => api.updateAppointment(id, { status: 'ANNULE' }),
+    onSuccess: () => { setConfirm(null); setNotice('Rendez-vous annulé.'); refresh(); },
+  });
+  const appts = asArray(apptsQ.data).sort((a: any, b: any) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+  const upcoming = appts.filter((a: any) => !['ANNULE', 'CANCELLED'].includes(String(a.status || '').toUpperCase()) && new Date(a.startsAt).getTime() > Date.now() - 3600_000);
+  const days = nextDays(6);
+
+  return (
+    <Screen title="Rendez-vous" subtitle="Rencontrez un technicien (gratuit). Choisissez un technicien puis un créneau libre." nav={nav}>
+      {notice ? <SuccessBox text={notice} /> : null}
+      {book.isError ? <ErrorBox error={book.error} /> : null}
+      <SectionTitle>Mes rendez-vous à venir</SectionTitle>
+      {apptsQ.isLoading ? <Loading /> : apptsQ.isError ? <ErrorBox error={apptsQ.error} retry={() => apptsQ.refetch()} />
+        : upcoming.length === 0 ? <Empty icon="calendar" title="Aucun rendez-vous" text="Réservez un créneau ci-dessous si vous préférez voir un technicien en personne." />
+        : upcoming.map((a: any) => (
+          <Card key={a.id} style={{ marginBottom: 12 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+              <Icon name="calendar" size={22} color={colors.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontWeight: '700', color: colors.text }}>{fmtDate(a.startsAt)} → {fmtDate(a.endsAt)}</Text>
+                <Text style={styles.muted}>
+                  {a.technician ? `Technicien : ${fullName(a.technician)}` : ''}{a.student && user.role !== 'STUDENT' ? ` · Étudiant : ${fullName(a.student)}` : ''}{a.ticket?.code ? ` · Ticket ${a.ticket.code}` : ''}
+                </Text>
+              </View>
+              <Badge label={String(a.status || 'Confirmé')} color={colors.green} bg={colors.greenSoft} />
+            </View>
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+              <Btn label="Déplacer" variant="ghost" icon="refresh" style={{ flex: 1 }} onPress={() => { setRescheduleId(a.id); setTechId(a.technicianId || a.technician?.id || techId); setNotice('Choisissez un nouveau créneau ci-dessous, puis confirmez.'); }} />
+              <Btn label="Annuler" variant="ghost" icon="x" style={{ flex: 1 }} onPress={() => setConfirm(a)} />
+            </View>
+          </Card>
+        ))}
+
+      <SectionTitle>{rescheduleId ? 'Nouveau créneau' : 'Réserver un créneau'}</SectionTitle>
+      <Card>
+        <Text style={styles.label}>Technicien</Text>
+        {techsQ.isLoading ? <Loading /> : techsQ.isError ? <ErrorBox error={techsQ.error} retry={() => techsQ.refetch()} /> : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+            {asArray(techsQ.data).map((t: any) => (
+              <Chip key={t.id} label={`${fullName(t)}${t.isAvailable === false ? ' · indisponible' : ''}${t.openTickets != null ? ` · ${t.openTickets} tickets` : ''}`}
+                active={techId === t.id} onPress={() => setTechId(t.id)} />
+            ))}
+          </View>
+        )}
+        {user.role === 'STUDENT' && asArray(ticketsQ.data).length > 0 && (
+          <>
+            <Text style={styles.label}>Ticket lié (optionnel)</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+              <Chip label="Aucun" active={!ticketId} onPress={() => setTicketId(null)} />
+              {asArray(ticketsQ.data).filter((t: any) => !['CLOTURE', 'ANNULE', 'RESOLU'].includes(t.status)).map((t: any) => (
+                <Chip key={t.id} label={t.code || t.title} active={ticketId === t.id} onPress={() => setTicketId(t.id)} />
+              ))}
+            </View>
+          </>
+        )}
+        <Text style={styles.label}>Créneaux disponibles (1 h)</Text>
+        {days.map((day) => (
+          <View key={day.toDateString()} style={{ marginBottom: 12 }}>
+            <Text style={[styles.muted, { fontWeight: '700', marginBottom: 6 }]}>
+              {day.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {SLOT_HOURS.map((h) => {
+                const d = new Date(day); d.setHours(h, 0, 0, 0);
+                const past = d.getTime() <= Date.now();
+                return (
+                  <Pressable key={h} disabled={past} onPress={() => setSlot(d)}
+                    style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: slot?.getTime() === d.getTime() ? colors.primary : '#fff', opacity: past ? 0.35 : 1 }}>
+                    <Text style={{ color: slot?.getTime() === d.getTime() ? '#fff' : colors.primary, fontWeight: '600' }}>{String(h).padStart(2, '0')}:00</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          </View>
+        ))}
+        <Btn label={rescheduleId ? 'Confirmer le déplacement' : 'Réserver ce créneau'} icon="calendar" loading={book.isPending}
+          disabled={!techId || !slot} onPress={() => book.mutate()} />
+        <Text style={[styles.muted, { fontSize: 12, marginTop: 8 }]}>Si le créneau vient d’être pris, un message vous l’indiquera et vous pourrez en choisir un autre.</Text>
+      </Card>
+      <Confirm visible={!!confirm} title="Annuler ce rendez-vous ?" text={confirm ? `Rendez-vous du ${fmtDate(confirm.startsAt)}. Le technicien sera prévenu.` : ''}
+        confirmLabel="Oui, annuler" danger loading={cancel.isPending} onCancel={() => setConfirm(null)} onConfirm={() => cancel.mutate(confirm.id)} />
+    </Screen>
+  );
+}
+
+/* ---------------- CENTRE D'AIDE ---------------- */
+const HELP_CATS = ['Tous', 'Windows', 'Logiciels', 'Pilotes', 'Connectivité', 'Matériel'];
+const FAQ = [
+  { q: 'Le support est-il vraiment gratuit ?', a: 'Oui : diagnostic, aide logicielle et main-d’œuvre sont gratuits. Vous ne payez que le prix d’une pièce, et uniquement après avoir accepté le devis.' },
+  { q: 'Dois-je donner mon mot de passe ?', a: 'Jamais. Aucun technicien ne vous demandera votre mot de passe ni vos fichiers personnels.' },
+  { q: 'Que se passe-t-il si je refuse un devis ?', a: 'La pièce n’est pas remplacée et le support gratuit continue. Aucune pénalité.' },
+  { q: 'L’assistance à distance est-elle obligatoire ?', a: 'Non, elle est optionnelle et n’a lieu qu’avec votre accord explicite.' },
+];
+export function HelpScreen({ nav, params }: { nav: Nav; params?: any }) {
+  const [q, setQ] = useState(params?.q || '');
+  const [cat, setCat] = useState('Tous');
+  const kbQ = useQuery({ queryKey: ['knowledge'], queryFn: () => api.knowledge() });
+  const articles = asArray(kbQ.data).filter((a: any) => {
+    const hay = `${a.title} ${a.content || a.body || ''} ${a.category?.name || a.categoryName || a.tags || ''}`.toLowerCase();
+    const catOk = cat === 'Tous' || hay.includes(cat.toLowerCase()) || (cat === 'Connectivité' && /wi-?fi|réseau|internet|ethernet/.test(hay)) || (cat === 'Matériel' && /ssd|ram|batterie|écran|disque|ventilateur/.test(hay));
+    return catOk && (!q || hay.includes(q.toLowerCase()));
+  });
+  return (
+    <Screen title="Centre d’aide" subtitle="Guides pas à pas, validés par les techniciens." nav={nav}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, marginBottom: 12 }}>
+        <Icon name="search" size={18} color={colors.muted} />
+        <TextInput value={q} onChangeText={setQ} placeholder="Rechercher un problème…" placeholderTextColor="#8A979E"
+          style={{ flex: 1, paddingVertical: 12, fontSize: 15, color: colors.text }} />
+        {q ? <Pressable onPress={() => setQ('')}><Icon name="x" size={18} color={colors.muted} /></Pressable> : null}
+      </View>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
+        {HELP_CATS.map((c) => <Chip key={c} label={c} active={cat === c} onPress={() => setCat(c)} />)}
+      </ScrollView>
+      {kbQ.isLoading ? <Loading /> : kbQ.isError ? <ErrorBox error={kbQ.error} retry={() => kbQ.refetch()} />
+        : articles.length === 0 ? (
+          <Empty icon="book" title="Aucun guide trouvé" text="Essayez d’autres mots, ou demandez à l’assistant IA."
+            action={<Btn label="Demander à l’assistant IA" icon="sparkles" onPress={() => nav.setTab('ai')} />} />
+        ) : articles.map((a: any) => (
+          <Card key={a.id} onPress={() => nav.go('article', { article: a })} style={{ marginBottom: 12 }}>
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+              <Icon name="book" size={22} color={colors.accent} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { marginTop: 0 }]}>{a.title}</Text>
+                <Text style={styles.muted} numberOfLines={2}>{String(a.content || a.body || '').replace(/\s+/g, ' ')}</Text>
+                <View style={styles.badgeRow}>
+                  {a.isValidated || a.validated || a.status === 'VALIDATED'
+                    ? <Badge label="✓ Validé par un technicien" color={colors.green} bg={colors.greenSoft} />
+                    : <Badge label="En cours de validation" color={colors.orange} bg={colors.orangeSoft} />}
+                  {a.category?.name ? <Badge label={a.category.name} color={colors.primary} bg={colors.accentSoft} /> : null}
+                </View>
+              </View>
+              <Icon name="chevron-right" size={20} color={colors.muted} />
+            </View>
+          </Card>
+        ))}
+      <SectionTitle>Questions fréquentes</SectionTitle>
+      <Card>
+        {FAQ.map((f, i) => (
+          <View key={f.q} style={{ paddingVertical: 10, borderBottomWidth: i < FAQ.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
+            <Text style={{ fontWeight: '700', color: colors.text }}>{f.q}</Text>
+            <Text style={[styles.muted, { marginTop: 4 }]}>{f.a}</Text>
+          </View>
+        ))}
+      </Card>
+    </Screen>
+  );
+}
+
+export function ArticleScreen({ nav, params }: { nav: Nav; params: any }) {
+  const a = params.article || {};
+  const lines = String(a.content || a.body || '').split(/\n+/).map((l: string) => l.trim()).filter(Boolean);
+  return (
+    <Screen title={a.title || 'Guide'} nav={nav}>
+      <View style={styles.badgeRow}>
+        {a.isValidated || a.validated || a.status === 'VALIDATED'
+          ? <Badge label="✓ Solution validée par un technicien" color={colors.green} bg={colors.greenSoft} />
+          : <Badge label="Article en cours de validation" color={colors.orange} bg={colors.orangeSoft} />}
+        {a.category?.name ? <Badge label={a.category.name} color={colors.primary} bg={colors.accentSoft} /> : null}
+      </View>
+      <View style={{ height: 16 }} />
+      <Card>
+        {lines.length === 0 ? <Text style={styles.muted}>Contenu indisponible.</Text> : lines.map((l: string, i: number) => (
+          <View key={i} style={{ flexDirection: 'row', gap: 12, marginBottom: 14 }}>
+            <View style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: colors.accentSoft, alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ color: colors.accent, fontWeight: '800', fontSize: 12 }}>{i + 1}</Text>
+            </View>
+            <Text style={{ flex: 1, color: colors.text, lineHeight: 22 }}>{l.replace(/^\d+[.)]\s*/, '')}</Text>
+          </View>
+        ))}
+      </Card>
+      <View style={{ gap: 10, marginTop: 16 }}>
+        <Btn label="Ça n’a pas marché : assistant IA" icon="sparkles" onPress={() => nav.setTab('ai')} />
+        <Btn label="Créer un ticket gratuit" variant="ghost" icon="ticket" onPress={() => nav.go('createTicket')} />
+      </View>
+    </Screen>
+  );
+}
+
+/* ---------------- MON PC ---------------- */
+export function MyPcScreen({ nav }: { nav: Nav }) {
+  const qc = useQueryClient();
+  const devQ = useQuery({ queryKey: ['devices'], queryFn: () => api.devices() });
+  const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
+  const [form, setForm] = useState<any>({ brand: '', model: '', os: '', cpu: '', ram: '', storage: '' });
+  const [editing, setEditing] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<any>(null);
+  const [notice, setNotice] = useState('');
+  const save = useMutation({
+    mutationFn: () => editing ? api.updateDevice(editing, form) : api.createDevice(form),
+    onSuccess: () => { setNotice(editing ? 'PC mis à jour ✓' : 'PC ajouté ✓'); setForm({ brand: '', model: '', os: '', cpu: '', ram: '', storage: '' }); setEditing(null); qc.invalidateQueries({ queryKey: ['devices'] }); },
+  });
+  const remove = useMutation({
+    mutationFn: (id: string) => api.deleteDevice(id),
+    onSuccess: () => { setConfirm(null); setNotice('PC supprimé.'); qc.invalidateQueries({ queryKey: ['devices'] }); },
+  });
+  const devices = asArray(devQ.data);
+  const tickets = asArray(ticketsQ.data);
+  return (
+    <Screen title="Mon PC" subtitle="Optionnel : ces infos aident le technicien à préparer la réparation." nav={nav}>
+      <View style={[styles.freeBanner, { backgroundColor: colors.accentSoft, borderColor: '#C4DEE0' }]}>
+        <Icon name="lock" size={20} color={colors.accent} />
+        <Text style={{ flex: 1, color: colors.primary, fontSize: 13 }}>
+          Confidentialité : on ne vous demandera <Text style={{ fontWeight: '800' }}>jamais</Text> vos fichiers personnels ni vos mots de passe. Seules les caractéristiques du PC sont utiles.
+        </Text>
+      </View>
+      {notice ? <SuccessBox text={notice} /> : null}
+      {save.isError ? <ErrorBox error={save.error} /> : null}
+      {devQ.isLoading ? <Loading /> : devQ.isError ? <ErrorBox error={devQ.error} retry={() => devQ.refetch()} />
+        : devices.length === 0 ? <Empty icon="laptop" title="Aucun PC enregistré" text="Ajoutez votre PC ci-dessous (tout est optionnel sauf marque/modèle)." />
+        : devices.map((d: any) => {
+          const linked = tickets.filter((t: any) => t.deviceId === d.id || t.device?.id === d.id);
+          return (
+            <Card key={d.id} style={{ marginBottom: 12 }}>
+              <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+                <Icon name="laptop" size={26} color={colors.accent} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.cardTitle, { marginVertical: 0 }]}>{[d.brand, d.model].filter(Boolean).join(' ') || d.name || 'Mon PC'}</Text>
+                  <Text style={styles.muted}>{[d.os, d.cpu, d.ram || d.ramGb, d.storage || d.storageGb].filter(Boolean).join(' · ') || 'Caractéristiques non précisées'}</Text>
+                </View>
+                <Pressable onPress={() => { setEditing(d.id); setForm({ brand: d.brand || '', model: d.model || '', os: d.os || '', cpu: d.cpu || '', ram: String(d.ram || ''), storage: String(d.storage || '') }); }} style={{ padding: 8 }}>
+                  <Icon name="pencil" size={18} color={colors.primary} />
+                </Pressable>
+                <Pressable onPress={() => setConfirm(d)} style={{ padding: 8 }}><Icon name="trash" size={18} color={colors.red} /></Pressable>
+              </View>
+              {linked.length > 0 && (
+                <View style={{ marginTop: 12 }}>
+                  <Text style={styles.label}>Historique de réparation</Text>
+                  {linked.map((t: any) => (
+                    <Pressable key={t.id} onPress={() => nav.go('ticket', { id: t.id })} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 6 }}>
+                      <Text style={{ color: colors.text, flex: 1 }} numberOfLines={1}>{t.title}</Text>
+                      <StatusBadge status={t.status} />
+                    </Pressable>
+                  ))}
+                </View>
+              )}
+            </Card>
+          );
+        })}
+      <SectionTitle>{editing ? 'Modifier ce PC' : 'Ajouter un PC'}</SectionTitle>
+      <Card>
+        <Field label="Marque" value={form.brand} onChangeText={(v: string) => setForm({ ...form, brand: v })} placeholder="Ex. : HP, Lenovo, Asus…" />
+        <Field label="Modèle" value={form.model} onChangeText={(v: string) => setForm({ ...form, model: v })} placeholder="Ex. : Pavilion 15" />
+        <Field label="Système (optionnel)" value={form.os} onChangeText={(v: string) => setForm({ ...form, os: v })} placeholder="Windows 11" />
+        <Field label="Processeur (optionnel)" value={form.cpu} onChangeText={(v: string) => setForm({ ...form, cpu: v })} placeholder="Intel Core i5" />
+        <Field label="RAM (optionnel)" value={form.ram} onChangeText={(v: string) => setForm({ ...form, ram: v })} placeholder="16 Go" />
+        <Field label="Stockage (optionnel)" value={form.storage} onChangeText={(v: string) => setForm({ ...form, storage: v })} placeholder="SSD 512 Go" />
+        <Btn label={editing ? 'Enregistrer' : 'Ajouter ce PC'} icon="plus" loading={save.isPending} disabled={!form.brand && !form.model} onPress={() => save.mutate()} />
+        {editing ? <View style={{ marginTop: 10 }}><Btn label="Annuler la modification" variant="ghost" onPress={() => { setEditing(null); setForm({ brand: '', model: '', os: '', cpu: '', ram: '', storage: '' }); }} /></View> : null}
+      </Card>
+      <Confirm visible={!!confirm} title="Supprimer ce PC ?" text="L’appareil sera retiré de votre profil. L’historique des tickets reste conservé."
+        confirmLabel="Oui, supprimer" danger loading={remove.isPending} onCancel={() => setConfirm(null)} onConfirm={() => remove.mutate(confirm.id)} />
+    </Screen>
+  );
+}
+
+/* ---------------- NOTIFICATIONS ---------------- */
+export function NotificationsScreen({ nav }: { nav: Nav }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['notifications'], queryFn: () => api.notifications() });
+  const readAll = useMutation({ mutationFn: () => api.readAllNotifications(), onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }) });
+  const list = asArray(q.data);
+  return (
+    <Screen title="Notifications" nav={nav}
+      right={list.some((n: any) => !n.readAt && !n.isRead) ? (
+        <Pressable onPress={() => readAll.mutate()}><Text style={{ color: colors.accent, fontWeight: '700' }}>Tout marquer lu</Text></Pressable>
+      ) : undefined}>
+      {readAll.isError ? <ErrorBox error={readAll.error} /> : null}
+      {q.isLoading ? <Loading /> : q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} />
+        : list.length === 0 ? <Empty icon="bell" title="Aucune notification" text="Les réponses des techniciens, devis et rappels de rendez-vous apparaîtront ici." />
+        : list.map((n: any) => {
+          const unread = !n.readAt && !n.isRead;
+          return (
+            <Card key={n.id} style={{ marginBottom: 10, borderLeftWidth: unread ? 4 : 1, borderLeftColor: unread ? colors.accent : colors.border }}
+              onPress={n.ticketId ? () => nav.go('ticket', { id: n.ticketId }) : undefined}>
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <Icon name="bell" size={20} color={unread ? colors.accent : colors.muted} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontWeight: unread ? '800' : '600', color: colors.text }}>{n.title || n.type || 'Notification'}</Text>
+                  {n.body || n.message ? <Text style={styles.muted}>{n.body || n.message}</Text> : null}
+                  <Text style={[styles.muted, { fontSize: 12, marginTop: 4 }]}>{fmtDate(n.createdAt)}</Text>
+                </View>
+                {unread ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent, marginTop: 6 }} /> : null}
+              </View>
+            </Card>
+          );
+        })}
+    </Screen>
+  );
+}
+
+/* ---------------- PROFIL ---------------- */
+export function ProfileScreen({ nav }: { nav: Nav }) {
+  const user = useAuth((s) => s.user)!;
+  const setUser = useAuth((s) => s.setUser);
+  const logout = useAuth((s) => s.logout);
+  const prefs = useAuth((s) => s.notifPrefs);
+  const setPref = useAuth((s) => s.setNotifPref);
+  const language = useAuth((s) => s.language);
+  const setLanguage = useAuth((s) => s.setLanguage);
+  const [form, setForm] = useState({ firstName: user.firstName, lastName: user.lastName, phone: user.phone || '' });
+  const [confirmOut, setConfirmOut] = useState(false);
+  const [notice, setNotice] = useState('');
+  const save = useMutation({
+    mutationFn: () => api.updateMe(form),
+    onSuccess: (d: any) => { setUser(d.user || d); setNotice('Profil mis à jour ✓'); },
+  });
+  const roleLabel = user.role === 'STUDENT' ? 'Étudiant EMSI' : user.role === 'TECHNICIAN' ? 'Technicien' : 'Administrateur';
+  return (
+    <Screen title="Profil">
+      {notice ? <SuccessBox text={notice} /> : null}
+      {save.isError ? <ErrorBox error={save.error} /> : null}
+      <Card>
+        <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center', marginBottom: 16 }}>
+          <Avatar user={user} size={56} />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 18, fontWeight: '800', color: colors.navy }}>{fullName(user)}</Text>
+            <Text style={styles.muted}>{user.email}</Text>
+            <View style={{ marginTop: 6 }}><Badge label={roleLabel} color={colors.accent} bg={colors.accentSoft} /></View>
+          </View>
+        </View>
+        {user.studentProfile?.filiere ? <Text style={styles.muted}>Filière : {user.studentProfile.filiere}{user.studentProfile.yearLevel ? ` · Année ${user.studentProfile.yearLevel}` : ''}</Text> : null}
+        <View style={{ height: 12 }} />
+        <Field label="Prénom" value={form.firstName} onChangeText={(v: string) => setForm({ ...form, firstName: v })} />
+        <Field label="Nom" value={form.lastName} onChangeText={(v: string) => setForm({ ...form, lastName: v })} />
+        <Field label="Téléphone (optionnel)" value={form.phone} onChangeText={(v: string) => setForm({ ...form, phone: v })} keyboardType="phone-pad" placeholder="+212…" />
+        <Btn label="Enregistrer" loading={save.isPending} onPress={() => save.mutate()} />
+      </Card>
+
+      {user.role === 'STUDENT' && (
+        <>
+          <SectionTitle>Accès rapide</SectionTitle>
+          <Card>
+            {[
+              { icon: 'laptop', label: 'Mon PC', go: () => nav.go('mypc') },
+              { icon: 'calendar', label: 'Mes rendez-vous', go: () => nav.go('appointments') },
+              { icon: 'book', label: "Centre d'aide", go: () => nav.go('help') },
+              { icon: 'bell', label: 'Notifications', go: () => nav.go('notifications') },
+            ].map((r, i, arr) => (
+              <Pressable key={r.label} onPress={r.go} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, borderBottomWidth: i < arr.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
+                <Icon name={r.icon} size={20} color={colors.accent} />
+                <Text style={{ flex: 1, color: colors.text, fontWeight: '600' }}>{r.label}</Text>
+                <Icon name="chevron-right" size={18} color={colors.muted} />
+              </Pressable>
+            ))}
+          </Card>
+        </>
+      )}
+
+      <SectionTitle>Notifications</SectionTitle>
+      <Card>
+        <ToggleRow label="Réponses sur mes tickets" value={prefs.tickets} onChange={(v: boolean) => setPref('tickets', v)} />
+        <ToggleRow label="Rappels de rendez-vous" value={prefs.appointments} onChange={(v: boolean) => setPref('appointments', v)} />
+        <ToggleRow label="Devis de pièces" hint="Important : aucun remplacement sans votre accord" value={prefs.quotes} onChange={(v: boolean) => setPref('quotes', v)} />
+      </Card>
+
+      <SectionTitle>Langue</SectionTitle>
+      <Card>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          <Chip label="Français" active={language === 'fr'} onPress={() => setLanguage('fr')} />
+          <Chip label="العربية · bientôt" active={language === 'ar'} onPress={() => setLanguage('ar')} />
+          <Chip label="English · bientôt" active={language === 'en'} onPress={() => setLanguage('en')} />
+        </View>
+        {language !== 'fr' ? <Text style={[styles.muted, { marginTop: 10 }]}>Préférence enregistrée : l’interface reste en français pour le moment, la traduction arrive bientôt.</Text> : null}
+      </Card>
+
+      <SectionTitle>Confidentialité</SectionTitle>
+      <Card>
+        <Text style={[styles.muted, { lineHeight: 21 }]}>
+          SmartTech Assist concerne uniquement votre PC personnel. On ne vous demandera jamais vos mots de passe ni vos fichiers personnels.
+          L’assistance à distance est optionnelle et requiert votre accord explicite. Le diagnostic, l’aide logicielle et la main-d’œuvre sont gratuits ;
+          seule une pièce acceptée par devis est payante.
+        </Text>
+      </Card>
+      <View style={{ marginTop: 20 }}>
+        <Btn label="Se déconnecter" variant="ghost" icon="log-out" onPress={() => setConfirmOut(true)} />
+      </View>
+      <Confirm visible={confirmOut} title="Se déconnecter ?" text="Vous devrez vous reconnecter pour suivre vos tickets."
+        confirmLabel="Oui, me déconnecter" danger onCancel={() => setConfirmOut(false)} onConfirm={() => logout()} />
+    </Screen>
+  );
+}

@@ -1,0 +1,329 @@
+// SmartTech Assist - production schema (MySQL 8).
+// prisma/schema.dev.prisma is the same model set on SQLite for local dev
+// (identical models; only the datasource and @db.Text native types differ).
+// Enum-like fields are plain Strings on purpose so both schemas share models:
+//   User.role                STUDENT | TECHNICIAN | ADMIN
+//   Category.kind            SOFTWARE | HARDWARE | CONNECTIVITY
+//   Ticket.status            NOUVEAU | EN_COURS | EN_ATTENTE_ETUDIANT |
+//                            EN_ATTENTE_APPROBATION | RESOLU | CLOTURE | ANNULE
+//   Ticket.priorityLevel     CRITIQUE | HAUTE | MOYENNE | BASSE
+//   KnowledgeArticle.status  DRAFT | VALIDATED
+//   DiagnosisSession.status  ACTIVE | RESOLVED | ESCALATED
+//   Appointment.status       PENDING | CONFIRMED | CANCELLED | DONE
+//   PartQuote.status         PENDING | ACCEPTED | REFUSED
+//   IncidentGroup.status     PROPOSED | VALIDATED | RESOLVED
+//   RemoteSession.status     REQUESTED | CONSENTED | ACTIVE | ENDED | REFUSED
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  role         String   @default("STUDENT")
+  phone        String?
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  studentProfile    StudentProfile?
+  technicianProfile TechnicianProfile?
+  devices           StudentDevice[]    @relation("StudentDevices")
+  studentTickets    Ticket[]           @relation("TicketStudent")
+  technicianTickets Ticket[]           @relation("TicketTechnician")
+  messages          TicketMessage[]
+  historyActions    TicketHistory[]
+  notifications     Notification[]
+  articles          KnowledgeArticle[]
+  diagnosisSessions DiagnosisSession[]
+  studentAppointments    Appointment[] @relation("AppointmentStudent")
+  technicianAppointments Appointment[] @relation("AppointmentTechnician")
+  partQuotes        PartQuote[]
+  repairRecords     RepairRecord[]
+  feedbacks         Feedback[]
+  studentRemoteSessions    RemoteSession[] @relation("RemoteStudent")
+  technicianRemoteSessions RemoteSession[] @relation("RemoteTechnician")
+}
+
+model StudentProfile {
+  id          Int     @id @default(autoincrement())
+  userId      Int     @unique
+  filiere     String  @default("")
+  yearLevel   Int     @default(1)
+  studentCode String?
+  user        User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model TechnicianProfile {
+  id           Int     @id @default(autoincrement())
+  userId       Int     @unique
+  specialties  String  @default("") // comma-separated, e.g. "RESEAU,SYSTEME"
+  isAvailable  Boolean @default(true)
+  user         User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model StudentDevice {
+  id        Int      @id @default(autoincrement())
+  studentId Int
+  brand     String
+  model     String
+  cpu       String   @default("")
+  ram       String   @default("")
+  storage   String   @default("")
+  os        String   @default("")
+  createdAt DateTime @default(now())
+  student   User     @relation("StudentDevices", fields: [studentId], references: [id], onDelete: Cascade)
+  tickets   Ticket[]
+}
+
+model Category {
+  id        Int             @id @default(autoincrement())
+  name      String
+  slug      String          @unique
+  kind      String // SOFTWARE | HARDWARE | CONNECTIVITY
+  icon      String?
+  tickets   Ticket[]
+  incidents IncidentGroup[]
+}
+
+model PriorityRule {
+  id                Int      @id @default(autoincrement())
+  academicUrgency   Float    @default(30)
+  studyImpact       Float    @default(25)
+  severity          Float    @default(20)
+  noAlternative     Float    @default(15)
+  academicLevel     Float    @default(10)
+  slaHoursCritical  Int      @default(4)
+  slaHoursHigh      Int      @default(12)
+  slaHoursMedium    Int      @default(48)
+  slaHoursLow       Int      @default(120)
+  updatedAt         DateTime @updatedAt
+}
+
+model Ticket {
+  id                    Int       @id @default(autoincrement())
+  code                  String    @unique // e.g. ST-2026-0001
+  studentId             Int
+  technicianId          Int?
+  deviceId              Int?
+  categoryId            Int
+  title                 String
+  description           String    @db.Text
+  classification        String    @default("AUTRE")
+  kind                  String    @default("SOFTWARE")
+  status                String    @default("NOUVEAU")
+  severity              Int       @default(3)
+  academicUrgency       Int       @default(3)
+  studyImpact           Int       @default(3)
+  hasAlternative        Boolean   @default(false)
+  deadlineAt            DateTime? // academic deadline given by the student
+  slaDueAt              DateTime? // computed from priority level + SLA hours
+  priorityScore         Int       @default(0)
+  priorityLevel         String    @default("MOYENNE")
+  priorityJustification String    @default("") @db.Text
+  diagnosisReport       String?   @db.Text
+  cancelReason          String?   @db.Text
+  resolvedAt            DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  student     User               @relation("TicketStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  technician  User?              @relation("TicketTechnician", fields: [technicianId], references: [id], onDelete: SetNull)
+  device      StudentDevice?     @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+  category    Category           @relation(fields: [categoryId], references: [id])
+  attachments TicketAttachment[]
+  history     TicketHistory[]
+  messages    TicketMessage[]
+  quotes      PartQuote[]
+  repairs     RepairRecord[]
+  appointments Appointment[]
+  feedback    Feedback?
+  incidents   IncidentTicket[]
+  remoteSessions RemoteSession[]
+  diagnosisSessions DiagnosisSession[]
+}
+
+model TicketAttachment {
+  id         Int      @id @default(autoincrement())
+  ticketId   Int
+  fileName   String
+  storedName String
+  mimeType   String
+  size       Int
+  createdAt  DateTime @default(now())
+  ticket     Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+}
+
+model TicketHistory {
+  id        Int      @id @default(autoincrement())
+  ticketId  Int
+  actorId   Int
+  action    String
+  detail    String   @default("") @db.Text
+  createdAt DateTime @default(now())
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  actor     User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+}
+
+model TicketMessage {
+  id        Int      @id @default(autoincrement())
+  ticketId  Int
+  authorId  Int
+  body      String   @db.Text
+  createdAt DateTime @default(now())
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+}
+
+model KnowledgeArticle {
+  id           Int      @id @default(autoincrement())
+  title        String
+  slug         String   @unique
+  categoryKind String   @default("SOFTWARE")
+  keywords     String   @default("") @db.Text // comma-separated
+  description  String   @default("") @db.Text
+  steps        String   @default("") @db.Text // newline-separated
+  difficulty   String   @default("FACILE")
+  status       String   @default("DRAFT")
+  authorId     Int
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  author       User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  diagnosisSessions DiagnosisSession[]
+}
+
+model DiagnosisSession {
+  id             Int       @id @default(autoincrement())
+  studentId      Int
+  problem        String    @db.Text
+  classification String    @default("AUTRE")
+  confidence     Float     @default(0)
+  articleId      Int?
+  status         String    @default("ACTIVE")
+  ticketId       Int?
+  report         String    @default("") @db.Text
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  student        User              @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  article        KnowledgeArticle? @relation(fields: [articleId], references: [id], onDelete: SetNull)
+  ticket         Ticket?           @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  steps          DiagnosisStep[]
+}
+
+model DiagnosisStep {
+  id        Int              @id @default(autoincrement())
+  sessionId Int
+  question  String           @db.Text
+  answer    String?          @db.Text
+  createdAt DateTime         @default(now())
+  session   DiagnosisSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+}
+
+model Appointment {
+  id           Int      @id @default(autoincrement())
+  ticketId     Int?
+  studentId    Int
+  technicianId Int
+  startsAt     DateTime
+  endsAt       DateTime
+  status       String   @default("PENDING")
+  note         String   @default("") @db.Text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  ticket       Ticket?  @relation(fields: [ticketId], references: [id], onDelete: SetNull)
+  student      User     @relation("AppointmentStudent", fields: [studentId], references: [id], onDelete: Cascade)
+  technician   User     @relation("AppointmentTechnician", fields: [technicianId], references: [id], onDelete: Cascade)
+}
+
+model PartQuote {
+  id           Int       @id @default(autoincrement())
+  ticketId     Int
+  technicianId Int
+  partName     String
+  description  String    @default("") @db.Text
+  priceMad     Float
+  isEstimate   Boolean   @default(true)
+  status       String    @default("PENDING")
+  decisionAt   DateTime?
+  createdAt    DateTime  @default(now())
+  ticket       Ticket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  technician   User      @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+}
+
+model RepairRecord {
+  id           Int      @id @default(autoincrement())
+  ticketId     Int
+  technicianId Int
+  summary      String   @db.Text
+  partReplaced String?
+  createdAt    DateTime @default(now())
+  ticket       Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  technician   User     @relation(fields: [technicianId], references: [id], onDelete: Cascade)
+}
+
+model Notification {
+  id              Int      @id @default(autoincrement())
+  userId          Int
+  type            String   @default("INFO")
+  title           String
+  body            String   @default("") @db.Text
+  isRead          Boolean  @default(false)
+  relatedTicketId Int?
+  createdAt       DateTime @default(now())
+  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Feedback {
+  id        Int      @id @default(autoincrement())
+  ticketId  Int      @unique
+  studentId Int
+  rating    Int
+  comment   String   @default("") @db.Text
+  createdAt DateTime @default(now())
+  ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  student   User     @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+model IncidentGroup {
+  id         Int              @id @default(autoincrement())
+  title      String
+  categoryId Int?
+  status     String           @default("PROPOSED")
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+  category   Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  tickets    IncidentTicket[]
+}
+
+model IncidentTicket {
+  groupId  Int
+  ticketId Int
+  group    IncidentGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  ticket   Ticket        @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, ticketId])
+}
+
+model RemoteSession {
+  id           Int       @id @default(autoincrement())
+  ticketId     Int
+  technicianId Int
+  studentId    Int
+  status       String    @default("REQUESTED")
+  consentAt    DateTime?
+  endedAt      DateTime?
+  report       String?   @db.Text
+  createdAt    DateTime  @default(now())
+  ticket       Ticket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  technician   User      @relation("RemoteTechnician", fields: [technicianId], references: [id], onDelete: Cascade)
+  student      User      @relation("RemoteStudent", fields: [studentId], references: [id], onDelete: Cascade)
+}
