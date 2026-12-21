@@ -98,8 +98,8 @@ status always shown with a plain-language explanation.
 ## 5. Design system
 
 - **Identity** (from `docs/DESIGN-RESEARCH.md`): quiet professional SaaS —
-  pearl background `#F2F0E9`, deep-blue ink `#0B3048`, white surfaces, teal
-  accent `#0E7C86` under 5% of pixels, grey-green `#A9B7B5` secondary,
+  pale mint background `#EEF6F1` (60%), deep-green ink `#0B3D2E` (30%),
+  white surfaces, hot-pink accent `#D81B6A` (10%) for small touches only,
   muted text `#5B6B73`, borders `#E3E7E5`; status colors per research report;
   free-service green tint `#E7F6EC`, quote amber tint `#FFF4E0`. No gradients
   in product chrome, no mascots, no glassmorphism.

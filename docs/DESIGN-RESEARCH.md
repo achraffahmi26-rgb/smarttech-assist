@@ -32,15 +32,15 @@ Honest note: Instagram returned strong UI case studies. Pinterest direct web res
 
 ## Recommended shape for SmartTech Assist (one direction)
 
-**Character:** quiet professional SaaS. Light pearl background, deep-blue ink, one teal accent used sparingly. No gradients in product chrome, no robot mascots, no glassmorphism. Density: comfortable on student mobile, compact on technician/admin desktop.
+**Character:** quiet professional SaaS. Pale mint background, deep-green ink, one hot-pink accent used sparingly (approved final palette, 60/30/10). No gradients in product chrome, no robot mascots, no glassmorphism. Density: comfortable on student mobile, compact on technician/admin desktop.
 
 ### Palette
-- Ink / primary deep blue: `#0B3048` (spec deep blue, matches Fahmi's chosen palette)
-- Background: `#F2F0E9` soft pearl (student app) / `#F7F8F8` neutral (admin desktop)
+- Ink / primary deep green: `#0B3D2E` (30% — Fahmi's approved final palette)
+- Background: `#EEF6F1` pale mint (60%)
 - Surface: `#FFFFFF`
 - Muted text: `#5B6B73`; border: `#E3E7E5`
-- Accent (interactive/active only, <5% of pixels): teal `#0E7C86`
-- Grey-green support: `#A9B7B5` for secondary surfaces/chips
+- Accent (interactive/active only, 10% of pixels): hot pink `#D81B6A`
+- Secondary green support: `#124F3D` for secondary surfaces/chips
 - Status: Submitted `#64748B`, Under Review `#B45309`, Assigned `#155EEF`, In Progress `#0E7C86`, Waiting for Student `#9333EA`, Resolved `#15803D`, Closed `#475569`
 - Priority: Low grey, Medium amber, High orange, Critical red — icon + label, never colour alone
 - Free-service green tint `#E7F6EC` for "support gratuit" banners; part-quote amber tint `#FFF4E0`

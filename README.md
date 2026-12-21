@@ -13,11 +13,12 @@ devis de pièces et suivi complet des réparations.
 
 ## Vidéo de démonstration
 
-[▶ Voir la démo complète (76 secondes, enregistrement réel)](docs/demo.mp4) —
-parcours étudiant (connexion, tableau de bord, diagnostic IA multi-étapes
-avec confiance expliquée et solutions classées, santé du PC, tickets,
-chronologie, devis, notifications, rendez-vous, QR et discussion, mode
-sombre, rapport PDF), espace technicien et tableau de bord administrateur.
+[▶ Voir la démo complète (2 min 13, enregistrement réel)](docs/demo.mp4) —
+parcours complet au rythme calme : étudiant (diagnostic IA guidé, ticket
+créé avec le diagnostic, devis pièce approuvé avec main-d'œuvre 0 MAD),
+technicien (file priorisée par SLA, réponse à l'étudiant), administrateur
+(KPI, statistiques, incidents collectifs). Design final vert profond
+`#0B3D2E` / rose vif `#D81B6A` sur fond pâle `#EEF6F1`.
 
 ## Captures d'écran
 
@@ -25,6 +26,10 @@ Design approuvé : vert profond `#0B3D2E`, rose vif `#D81B6A`, fond pâle
 `#EEF6F1` — interface épurée, boutons pilule, beaucoup d'espace.
 
 ### Étudiant
+
+[▶ Vidéo de l'espace étudiant (enregistrement réel)](docs/videos/01-student.mp4)
+— diagnostic IA, ticket, devis approuvé (main-d'œuvre 0 MAD), santé du PC,
+rendez-vous.
 
 | | |
 |---|---|
@@ -41,6 +46,9 @@ Design approuvé : vert profond `#0B3D2E`, rose vif `#D81B6A`, fond pâle
 
 ### Technicien
 
+[▶ Vidéo de l'espace technicien (enregistrement réel)](docs/videos/02-technician.mp4)
+— file priorisée et SLA, devis envoyé, discussion avec l'étudiant, planning.
+
 | | |
 |---|---|
 | ![Tableau de bord technicien](docs/screenshots/technician/01-dashboard.png) | ![File technicien](docs/screenshots/technician/02-queue.png) |
@@ -53,6 +61,10 @@ Design approuvé : vert profond `#0B3D2E`, rose vif `#D81B6A`, fond pâle
 | *Profil et performance* | |
 
 ### Administrateur
+
+[▶ Vidéo de l'espace administrateur (enregistrement réel)](docs/videos/03-admin.mp4)
+— KPI, statistiques et satisfaction, tickets, utilisateurs, incidents
+collectifs, réglages priorité/SLA.
 
 | | |
 |---|---|
@@ -176,8 +188,10 @@ Design approuvé : vert profond `#0B3D2E`, rose vif `#D81B6A`, fond pâle
   au classement du diagnostic, **export CSV** tickets/utilisateurs
   (périmètre par rôle, anti-injection de formule), **recherche avancée**
   tickets/utilisateurs/connaissances.
-- **Design system** : mode clair approuvé inchangé + **mode sombre** dérivé
-  (bleu nuit/perle/turquoise), squelettes de chargement, états
+- **Design system** : palette approuvée 60/30/10 — fond pâle `#EEF6F1`
+  (60 %), vert profond `#0B3D2E` (30 %), rose vif `#D81B6A` en accent
+  seulement (10 %) — interface épurée, une action principale par écran,
+  mode sombre dérivé, squelettes de chargement, états
   vide/erreur soignés, responsive téléphone/bureau, micro-interactions,
   expériences par rôle (étudiant simple, technicien rapide, admin analytique).
 - **Multilingue FR/AR/EN** sur les chaînes cœur de l'interface (navigation,
@@ -217,24 +231,58 @@ L'assistant IA est un moteur de **recherche guidée sur la base validée**
 externe : il n'invente aucune solution, affiche sa source et son incertitude,
 et escalade vers un technicien avec le contexte complet.
 
-## Démarrage rapide (développement local, SQLite)
+## Lancer le projet (commandes terminal)
+
+### Prérequis
+
+- **Node.js 20 ou plus** (développé et testé avec Node 24) et npm.
+- Git. Aucun MySQL requis en développement : SQLite suffit.
+
+### 1. Cloner et installer
 
 ```bash
-# Backend
+git clone https://github.com/achraffahmi26-rgb/smarttech-assist.git
+cd smarttech-assist
+```
+
+### 2. Backend (terminal 1) — http://localhost:4000
+
+```bash
 cd backend
 npm install
-npm run db:generate && npm run db:push && npm run db:seed
-npm run dev            # http://localhost:4000 — docs Swagger sur /api/docs
+npm run db:generate   # client Prisma (schéma SQLite de développement)
+npm run db:push       # crée les tables dans la base SQLite locale
+npm run db:seed       # données de démonstration + comptes démo ci-dessous
+npm run dev           # API sur http://localhost:4000 — Swagger : http://localhost:4000/api/docs
+```
 
-# Mobile (autre terminal)
+Vérification rapide : `curl http://localhost:4000/api/health` doit répondre
+`{"status":"ok",...}`. Arrêt : `Ctrl+C` dans le terminal.
+
+### 3. Mobile / web (terminal 2)
+
+```bash
 cd mobile
 npm install
-EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo start        # Expo Go
+EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo start        # Expo Go (QR code)
 EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo start --web  # navigateur
 ```
 
-Sur téléphone physique, remplacez `localhost` par l'IP LAN de la machine qui
-héberge le backend.
+- **Téléphone physique (même Wi-Fi)** : remplacez `localhost` par l'IP LAN
+  de la machine qui héberge le backend, par exemple
+  `EXPO_PUBLIC_API_URL=http://192.168.1.10:4000 npx expo start`.
+- **Windows PowerShell** : la variable se définit ainsi avant la commande :
+
+```powershell
+$env:EXPO_PUBLIC_API_URL="http://localhost:4000"
+npx expo start
+```
+
+- **Tunnel** (réseaux différents) : exposez le backend
+  (ex. `npx localtunnel --port 4000`), puis
+  `EXPO_PUBLIC_API_URL=https://VOTRE-TUNNEL-BACKEND npx expo start --tunnel`.
+
+Arrêt : `Ctrl+C` dans chaque terminal.
 
 ## Web public (PWA) + Expo Go
 
