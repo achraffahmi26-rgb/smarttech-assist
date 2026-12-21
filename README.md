@@ -13,9 +13,11 @@ devis de pièces et suivi complet des réparations.
 
 ## Vidéo de démonstration
 
-[▶ Voir la démo complète (78 secondes)](docs/demo.mp4) — parcours étudiant
-(connexion, diagnostic IA, capture d'écran OCR, ticket priorisé, devis,
-rendez-vous, santé du PC), espace technicien et tableau de bord administrateur.
+[▶ Voir la démo complète (76 secondes, enregistrement réel)](docs/demo.mp4) —
+parcours étudiant (connexion, tableau de bord, diagnostic IA multi-étapes
+avec confiance expliquée et solutions classées, santé du PC, tickets,
+chronologie, devis, notifications, rendez-vous, QR et discussion, mode
+sombre, rapport PDF), espace technicien et tableau de bord administrateur.
 
 ## Captures d'écran
 
