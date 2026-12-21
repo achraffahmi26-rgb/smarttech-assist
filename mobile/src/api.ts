@@ -1,6 +1,12 @@
 import { useAuth } from './store';
 
-export const API_URL = (process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000').replace(/\/$/, '');
+// EXPO_PUBLIC_API_URL wins (Expo Go / LAN / tunnel). On web without it, the
+// API is same-origin (public demo deployment). Native fallback: localhost.
+const webOrigin =
+  typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
+    ? window.location.origin
+    : '';
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL || webOrigin || 'http://localhost:4000').replace(/\/$/, '');
 
 export class ApiError extends Error {
   status: number;

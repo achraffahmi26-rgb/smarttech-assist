@@ -154,6 +154,43 @@ EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo start --web  # navigateur
 Sur téléphone physique, remplacez `localhost` par l'IP LAN de la machine qui
 héberge le backend.
 
+## Web public (PWA) + Expo Go
+
+### Version web / PWA (iPhone : « Ajouter à l'écran d'accueil »)
+
+Le dépôt est prêt à déployer sur Vercel (`vercel.json` +
+`scripts/build-vercel.sh` + `api/index.js`) : l'export web Expo (avec
+`manifest.json`, icônes et métas Apple, donc installable sur l'écran
+d'accueil iOS comme une app) est servi en statique, et le backend Express
+tourne en fonction serverless sur `/api/*` avec une base SQLite de
+démonstration **éphémère** (seedée au build, copiée dans `/tmp` à chaque
+démarrage à froid : les données de démo se réinitialisent). Sans
+`GEMINI_API_KEY` dans l'environnement d'hébergement, le diagnostic reste
+en mode règles (repli honnête). Déploiement : importer le dépôt dans
+Vercel (aucune variable requise pour la démo ; `JWT_SECRET` et
+`GEMINI_API_KEY` optionnels, côté serveur uniquement).
+
+### Expo Go (test sur téléphone, sans build natif)
+
+1. Installez **Expo Go** (App Store / Google Play).
+2. Démarrez le backend (ci-dessus), puis exposez-le au téléphone :
+   même Wi-Fi → IP LAN ; sinon un tunnel (ex. `npx localtunnel --port 4000`).
+3. Lancez Metro en tunnel avec l'URL publique du backend :
+
+```bash
+cd mobile
+EXPO_PUBLIC_API_URL=https://VOTRE-TUNNEL-BACKEND npx expo start --tunnel
+```
+
+4. Scannez le QR code affiché avec l'appareil photo (iOS) ou Expo Go
+   (Android). La session tunnel est temporaire : elle vit tant que la
+   commande tourne.
+
+`mobile/eas.json` contient les profils EAS (development/preview/
+production). Pour EAS Update / builds cloud : `npx eas login` (compte Expo
+personnel), puis `npx eas init` pour lier le projet, et remplacez
+`REPLACE_WITH_YOUR_API_DOMAIN` par le domaine réel de l'API.
+
 ### Comptes de démonstration (seed local uniquement)
 
 | Rôle | E-mail | Mot de passe |

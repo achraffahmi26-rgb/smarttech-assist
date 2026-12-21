@@ -1,7 +1,11 @@
 {
   "expo": {
     "android": {
-      "package": "ma.emsi.smarttechassist"
+      "package": "ma.emsi.smarttechassist",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#0B3048"
+      }
     },
     "ios": {
       "bundleIdentifier": "ma.emsi.smarttechassist",
@@ -16,13 +20,29 @@
     "scheme": "smarttechassist",
     "slug": "smarttech-assist",
     "splash": {
-      "backgroundColor": "#0B2A4A"
+      "image": "./assets/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#F2F0E9"
     },
     "userInterfaceStyle": "light",
     "version": "1.0.0",
     "web": {
       "bundler": "metro",
-      "output": "single"
+      "output": "single",
+      "favicon": "./assets/favicon.png",
+      "name": "SmartTech Assist",
+      "shortName": "SmartTech",
+      "themeColor": "#0B3048",
+      "backgroundColor": "#F2F0E9",
+      "description": "Support informatique EMSI pour PC personnel",
+      "lang": "fr"
+    },
+    "icon": "./assets/icon.png",
+    "extra": {
+      "apiUrlHint": "EXPO_PUBLIC_API_URL"
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
     }
   }
 }

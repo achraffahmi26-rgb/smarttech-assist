@@ -31,7 +31,7 @@ async function getWorker(): Promise<{
       const Tesseract = require("tesseract.js") as {
         createWorker: (lang: string, oem?: unknown, options?: Record<string, unknown>) => Promise<unknown>;
       };
-      const cachePath = path.join(process.cwd(), "uploads", "ocr-cache");
+      const cachePath = path.join(process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads"), "ocr-cache");
       fs.mkdirSync(cachePath, { recursive: true });
       return Tesseract.createWorker("eng", undefined, {
         cachePath,

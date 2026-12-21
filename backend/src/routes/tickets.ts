@@ -286,7 +286,7 @@ ticketsRouter.post(
 );
 
 // ---------- Attachments ----------
-const uploadDir = path.join(process.cwd(), "uploads");
+const uploadDir = process.env.UPLOAD_DIR || path.join(process.cwd(), "uploads");
 fs.mkdirSync(uploadDir, { recursive: true });
 const upload = multer({
   storage: multer.diskStorage({
