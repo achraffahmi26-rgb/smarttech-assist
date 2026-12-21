@@ -44,6 +44,14 @@ beforeAll(async () => {
       ).id,
     },
   });
+  const adminUser = await prisma.user.findUnique({ where: { email: "admin@test.local" } });
+  await prisma.knowledgeArticle.create({
+    data: {
+      title: "Vérifier la connexion réseau", slug: "verifier-connexion", categoryKind: "CONNECTIVITY",
+      keywords: "connexion", description: "", steps: "Testez un autre réseau\nRedémarrez la box",
+      difficulty: "FACILE", status: "VALIDATED", authorId: adminUser.id,
+    },
+  });
   await prisma.user.create({
     data: {
       email: "tech@test.local", passwordHash: await bcrypt.hash("Tech123!", 10),
@@ -193,6 +201,12 @@ describe("API smoke: auth, ticket, quote decision, repair guard", () => {
     expect(res.body.article).not.toBeNull();
     expect(res.body.ticketPrefill.description).toContain("Texte lu sur la capture");
     expect(res.body.session.source).toBe("SCREENSHOT");
+    expect(res.body.solutions.length).toBeGreaterThanOrEqual(1);
+    expect(res.body.solutions[0].probabilityBasis).toContain("Estimation");
+    expect(res.body.sources[0].title).toBeTruthy();
+    expect(res.body.confidenceExplanation).toContain("Base de connaissances");
+    expect(res.body.nextQuestion.id).toBe("reseau-portee");
+    expect(JSON.parse(res.body.session.solutionsJson)).toHaveLength(res.body.solutions.length);
 
     const bad = await request(app)
       .post("/api/ai/ocr")
@@ -318,6 +332,11 @@ describe("API smoke: auth, ticket, quote decision, repair guard", () => {
     expect(first.body.score).toBeLessThan(85);
     expect(first.body.warnings.length).toBeGreaterThan(0);
     expect(first.body.source).toBe("MANUAL");
+    const firstMetrics = new Map<string, any>(first.body.metrics.map((m: any) => [m.key, m]));
+    expect(firstMetrics.get("cpuUsage")).toMatchObject({ value: null, status: "Non disponible", source: "UNAVAILABLE" });
+    expect(firstMetrics.get("diskUsage").value).toBeGreaterThan(90);
+    expect(firstMetrics.get("temperature")).toMatchObject({ value: 82, source: "MANUAL" });
+    expect(firstMetrics.get("windowsUpdate")).toMatchObject({ value: "Mise à jour disponible", source: "MANUAL" });
 
     const second = await request(app)
       .post(`/api/devices/${device.body.id}/health`)
@@ -336,6 +355,8 @@ describe("API smoke: auth, ticket, quote decision, repair guard", () => {
     expect(history.status).toBe(200);
     expect(history.body.history).toHaveLength(2);
     expect(history.body.trend).toBe(second.body.score - first.body.score);
+    expect(history.body.latest.metrics).toHaveLength(6);
+    expect(history.body.history[1].metrics).toHaveLength(6);
   });
 
   it("PDF repair report after resolution, blocked before", async () => {
@@ -362,6 +383,253 @@ describe("API smoke: auth, ticket, quote decision, repair guard", () => {
     expect(pdf.status).toBe(200);
     expect(pdf.headers["content-type"]).toContain("application/pdf");
     expect((pdf.body as Buffer).subarray(0, 5).toString()).toBe("%PDF-");
+  });
+
+
+  it("ranked diagnosis: explanation, branching questions, solution advance, history", async () => {
+    const hit = await request(app)
+      .post("/api/ai/diagnosis")
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ problem: "wifi connexion deconnecte sans arrêt" });
+    expect(hit.status).toBe(201);
+    expect(hit.body.solutions.length).toBeGreaterThanOrEqual(2);
+    expect(hit.body.solutions[0].rank).toBe(1);
+    expect(hit.body.solutions[0].successProbability)
+      .toBeGreaterThan(hit.body.solutions[1].successProbability);
+    expect(hit.body.solutions[0].probabilityBasis).toContain("Estimation");
+    expect(hit.body.solutions[0].source.title).toBe(hit.body.article.title);
+    expect(hit.body.sources.map((x: any) => x.id)).toContain(hit.body.article.id);
+    expect(hit.body.confidenceExplanation).toContain("wifi");
+    expect(hit.body.confidenceExplanation).toContain(hit.body.article.title);
+    expect(hit.body.nextQuestion.id).toBe("reseau-portee");
+    expect(hit.body.nextQuestion.options).toContain("Ethernet uniquement");
+    expect(hit.body.session.currentSolutionIndex).toBe(0);
+    const sessionId = hit.body.session.id;
+    const firstArticleId = hit.body.article.id;
+    const secondArticleId = hit.body.solutions[1].articleId;
+
+    // Branch: Ethernet-only skips the other-devices question.
+    const a1 = await request(app)
+      .post(`/api/ai/diagnosis/${sessionId}/answer`)
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ answer: "Ethernet uniquement", questionId: "reseau-portee" });
+    expect(a1.status).toBe(200);
+    expect(a1.body.nextQuestion.id).toBe("reseau-message-erreur");
+    expect(a1.body.confidenceExplanation).toContain("Ethernet uniquement");
+    expect(a1.body.solutions.length).toBeGreaterThanOrEqual(2);
+
+    const a2 = await request(app)
+      .post(`/api/ai/diagnosis/${sessionId}/answer`)
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ answer: "Non, aucun message", questionId: "reseau-message-erreur" });
+    expect(a2.body.nextQuestion.id).toBe("reseau-apres-maj");
+
+    const a3 = await request(app)
+      .post(`/api/ai/diagnosis/${sessionId}/answer`)
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ answer: "Oui", questionId: "reseau-apres-maj" });
+    expect(a3.body.nextQuestion.id).toBe("reseau-redemarrage");
+
+    // FAILED advances to the next solution without repeating the tried one.
+    const fail1 = await request(app)
+      .post(`/api/ai/diagnosis/${sessionId}/solution-result`)
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ result: "FAILED" });
+    expect(fail1.status).toBe(200);
+    expect(fail1.body.exhausted).toBe(false);
+    expect(fail1.body.article.id).toBe(secondArticleId);
+    expect(fail1.body.article.id).not.toBe(firstArticleId);
+    expect(fail1.body.message).toContain("sans répéter les étapes déjà essayées");
+    expect(fail1.body.solutions.find((x: any) => x.articleId === firstArticleId).tried).toBe(true);
+    expect(fail1.body.session.currentSolutionIndex).toBe(1);
+    const attempt = fail1.body.session.steps.find((x: any) => x.kind === "SOLUTION_ATTEMPT");
+    expect(attempt).toMatchObject({ articleId: firstArticleId, outcome: "FAILED" });
+    expect(attempt.answer).toContain("Oubliez le réseau");
+
+    const fail2 = await request(app)
+      .post(`/api/ai/diagnosis/${sessionId}/solution-result`)
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ result: "FAILED" });
+    // More validated matches may exist; keep failing until exhausted,
+    // never seeing a tried article again.
+    let last = fail2;
+    const seenArticles = new Set([firstArticleId, secondArticleId]);
+    while (!last.body.exhausted) {
+      expect(seenArticles.has(last.body.article.id)).toBe(false);
+      seenArticles.add(last.body.article.id);
+      last = await request(app)
+        .post(`/api/ai/diagnosis/${sessionId}/solution-result`)
+        .set("Authorization", `Bearer ${studentToken}`)
+        .send({ result: "FAILED" });
+    }
+    expect(last.body.article).toBeNull();
+    expect(last.body.message).toContain("Escaladez");
+
+    // Escalation report carries explanation, sources, answers, tried steps.
+    const esc = await request(app)
+      .post(`/api/ai/diagnosis/${sessionId}/escalate`)
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({});
+    expect(esc.status).toBe(201);
+    const report = esc.body.ticket.diagnosisReport;
+    expect(report).toContain("Explication de la confiance");
+    expect(report).toContain("Sources validées consultées");
+    expect(report).toContain("Ethernet uniquement");
+    expect(report).toContain("FAILED");
+    expect(report).toContain("Oubliez le réseau");
+    const escActions = esc.body.ticket.timeline.map((t: any) => t.action);
+    expect(escActions).toContain("CREATED");
+    expect(escActions).toContain("PROBLEM_IDENTIFIED");
+    expect(escActions).toContain("ESCALATED_FROM_DIAGNOSIS");
+
+    // History: own sessions only, with ticket + tried count.
+    const history = await request(app)
+      .get("/api/ai/diagnosis/history")
+      .set("Authorization", `Bearer ${studentToken}`);
+    expect(history.status).toBe(200);
+    const entry = history.body.find((h: any) => h.id === sessionId);
+    expect(entry).toBeTruthy();
+    expect(entry.ticketCode).toBe(esc.body.ticket.code);
+    expect(entry.triedCount).toBe(seenArticles.size);
+    expect(entry.classification).toBe("RESEAU");
+    expect(entry.articleTitle).toBeTruthy();
+    const dates = history.body.map((h: any) => new Date(h.createdAt).getTime());
+    expect(dates).toEqual([...dates].sort((x, y) => y - x));
+
+    const other = await request(app).post("/api/auth/register").send({
+      email: "etu-history@test.local", password: "Student123!",
+      firstName: "Hist", lastName: "Test", filiere: "IIR", yearLevel: 1,
+    });
+    const otherHistory = await request(app)
+      .get("/api/ai/diagnosis/history")
+      .set("Authorization", `Bearer ${other.body.token}`);
+    expect(otherHistory.body.some((h: any) => h.id === sessionId)).toBe(false);
+
+    // RESOLVED path closes the session on the current solution.
+    const hit2 = await request(app)
+      .post("/api/ai/diagnosis")
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ problem: "wifi connexion deconnecte" });
+    const resolved = await request(app)
+      .post(`/api/ai/diagnosis/${hit2.body.session.id}/solution-result`)
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ result: "RESOLVED" });
+    expect(resolved.body.exhausted).toBe(false);
+    expect(resolved.body.session.status).toBe("RESOLVED");
+    expect(resolved.body.article.id).toBe(hit2.body.article.id);
+  });
+
+  it("health metrics: CPU scoring, source labelling, unavailable values", async () => {
+    const device = await request(app)
+      .post("/api/devices")
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({ brand: "HP", model: "Pavilion", os: "Windows 11" });
+    const res = await request(app)
+      .post(`/api/devices/${device.body.id}/health`)
+      .set("Authorization", `Bearer ${studentToken}`)
+      .send({
+        consent: true,
+        cpuUsagePercent: 95,
+        ramTotalGb: 16, ramUsedGb: 8,
+        osUpdateStatus: "UNKNOWN",
+        metricSources: { cpu: "DETECTED", temperature: "DETECTED", windowsUpdate: "DETECTED" },
+      });
+    expect(res.status).toBe(201);
+    expect(res.body.warnings.join(" ")).toContain("Processeur saturé");
+    expect(res.body.metricSources.cpu).toBe("DETECTED");
+    expect(res.body.metricSources.ram).toBe("MANUAL");
+    expect(res.body.metricSources.temperature).toBe("UNAVAILABLE");
+    expect(res.body.metricSources.windowsUpdate).toBe("UNAVAILABLE");
+    const metrics = new Map<string, any>(res.body.metrics.map((m: any) => [m.key, m]));
+    expect(metrics.get("cpuUsage")).toMatchObject({ value: 95, source: "DETECTED", status: "Critique" });
+    expect(metrics.get("ramUsage")).toMatchObject({ value: 50, source: "MANUAL" });
+    expect(metrics.get("temperature")).toMatchObject({ value: null, status: "Non disponible", source: "UNAVAILABLE" });
+    expect(metrics.get("windowsUpdate")).toMatchObject({ value: null, status: "Non disponible" });
+
+    const history = await request(app)
+      .get(`/api/devices/${device.body.id}/health`)
+      .set("Authorization", `Bearer ${studentToken}`);
+    expect(history.body.latest.metrics).toHaveLength(6);
+    expect(history.body.history[0].metricSources.cpu).toBe("DETECTED");
+  });
+
+  it("ticket timeline: chronological audit with actors for quote + repair flow", async () => {
+    const detail = await request(app)
+      .get(`/api/tickets/${ticketId}`)
+      .set("Authorization", `Bearer ${studentToken}`);
+    expect(detail.status).toBe(200);
+    const timeline = detail.body.timeline;
+    expect(Array.isArray(timeline)).toBe(true);
+    const actions = timeline.map((t: any) => t.action);
+    for (const expected of [
+      "CREATED", "PROBLEM_IDENTIFIED", "QUOTE_CREATED", "QUOTE_ACCEPTED",
+      "REPAIR_DONE", "STATUS_CHANGED", "REPORT_AVAILABLE",
+    ]) {
+      expect(actions).toContain(expected);
+    }
+    // Chronological, labels in French, actors recorded.
+    const ids = timeline.map((t: any) => t.id);
+    expect(ids).toEqual([...ids].sort((x, y) => x - y));
+    const quote = timeline.find((t: any) => t.action === "QUOTE_CREATED");
+    expect(quote.label).toBe("Devis envoyé");
+    expect(quote.detail).toContain("549 MAD");
+    expect(quote.detail).toContain("main-d'œuvre 0 MAD");
+    expect(quote.actor.role).toBe("TECHNICIAN");
+    const accepted = timeline.find((t: any) => t.action === "QUOTE_ACCEPTED");
+    expect(accepted.label).toContain("accepté");
+    expect(accepted.actor.role).toBe("STUDENT");
+    expect(actions.indexOf("QUOTE_CREATED")).toBeLessThan(actions.indexOf("QUOTE_ACCEPTED"));
+    expect(actions.indexOf("QUOTE_ACCEPTED")).toBeLessThan(actions.indexOf("REPAIR_DONE"));
+    expect(actions.indexOf("REPAIR_DONE")).toBeLessThan(actions.indexOf("REPORT_AVAILABLE"));
+    expect(timeline[0].label).toBe("Demande enregistrée");
+    expect(timeline[0].actor).toBeTruthy();
+    expect(timeline[0].createdAt).toBeTruthy();
+  });
+
+  it("dashboard aggregates for student, technician and admin", async () => {
+    const student = await request(app)
+      .get("/api/dashboard")
+      .set("Authorization", `Bearer ${studentToken}`);
+    expect(student.status).toBe(200);
+    expect(student.body.ticketStatusCounts.RESOLU).toBeGreaterThanOrEqual(1);
+    expect(student.body.repairHistory.resolvedCount).toBeGreaterThanOrEqual(1);
+    expect(student.body.repairHistory.recent.some((t: any) => t.id === ticketId)).toBe(true);
+    expect(student.body.nextAppointment).toBeNull();
+    expect(student.body.healthAlerts.length).toBeGreaterThanOrEqual(1);
+    expect(student.body.healthAlerts[0].metrics).toHaveLength(6);
+    expect(Array.isArray(student.body.healthAlerts[0].warnings)).toBe(true);
+    expect(Array.isArray(student.body.importantNotifications)).toBe(true);
+    expect(student.body.open).toBeGreaterThanOrEqual(0); // legacy field kept
+
+    const tech = await request(app)
+      .get("/api/dashboard")
+      .set("Authorization", `Bearer ${techToken}`);
+    expect(tech.status).toBe(200);
+    expect(Array.isArray(tech.body.urgentTickets)).toBe(true);
+    expect(Array.isArray(tech.body.overdueTickets)).toBe(true);
+    expect(Array.isArray(tech.body.todayPlanning)).toBe(true);
+    expect(tech.body.workloadDetail.openAssigned).toBe(tech.body.assigned);
+    expect(tech.body.performance.resolvedCount).toBeGreaterThanOrEqual(1);
+    expect(typeof tech.body.performance.avgResolutionHours).toBe("number");
+    expect(tech.body.performance.satisfactionAvg).toBeNull();
+
+    const adminLogin = await request(app).post("/api/auth/login").send({
+      email: "admin@test.local", password: "Admin123!",
+    });
+    const admin = await request(app)
+      .get("/api/dashboard")
+      .set("Authorization", `Bearer ${adminLogin.body.token}`);
+    expect(admin.status).toBe(200);
+    expect(admin.body.performance.totalTickets).toBe(admin.body.totalTickets);
+    expect(typeof admin.body.slaCompliancePercent).toBe("number");
+    expect(admin.body.statsByCategory.length).toBeGreaterThanOrEqual(1);
+    expect(admin.body.statsByCategory[0]).toHaveProperty("category");
+    const techWorkload = admin.body.technicianWorkload.find(
+      (t: any) => t.name.includes("Tech"),
+    );
+    expect(techWorkload).toBeTruthy();
+    expect(techWorkload.resolvedTickets).toBeGreaterThanOrEqual(1);
+    expect(typeof admin.body.avgResolutionHours).toBe("number");
   });
 
   it("unauthenticated requests are rejected", async () => {

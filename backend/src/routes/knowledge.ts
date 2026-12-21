@@ -2,14 +2,23 @@ import { Router } from "express";
 import { z } from "zod";
 import { prisma } from "../prisma";
 import { requireAuth, requireRole } from "../auth";
-import { addHistory, asyncHandler, notify, paramId, parseBody, presentTicket, slugify } from "../helpers";
-import { diagnose, kindForClassification } from "../diagnosis";
+import { addHistory, asyncHandler, notify, paramId, parseBody, presentTicketDetail, slugify } from "../helpers";
+import {
+  diagnose, findDiagnosisQuestion, insertGeminiSolution, kindForClassification,
+  type DiagnosisOutcome,
+} from "../diagnosis";
+import {
+  articleFromStored, createDiagnosisSession, getArticleOutcomeStats,
+  parseStoredSolutions, presentArticle, presentSolutions, sourcesOf,
+  syncQuestionSteps, toStoredSolutions, triedArticleIds,
+  type StoredSolution,
+} from "../diagnosisSessions";
 import { enhanceWithGemini } from "../gemini";
 import {
   detectIncidentCandidates, ensureIncidentGroups, incidentGroupInclude,
   notifyIncidentStudents, presentIncidentGroup,
 } from "../incidents";
-import { createTicket } from "../ticketHelpers";
+import { createTicket, ticketInclude } from "../ticketHelpers";
 
 export const knowledgeRouter = Router();
 
@@ -141,7 +150,32 @@ knowledgeRouter.delete(
 );
 
 // ---------- AI diagnosis (rules first; optional Gemini enhancement
-// grounded in validated articles only, honest fallback without a key) ----------
+// grounded in validated articles only, honest fallback without a key).
+// Solutions are ALL validated matches ranked by estimated success
+// probability; questions come one at a time from a decision tree. ----------
+
+function diagnosisPayload(
+  outcome: DiagnosisOutcome,
+  session: unknown,
+  steps: unknown,
+  aiProvider: string,
+) {
+  return {
+    session,
+    classification: outcome.classification,
+    confidence: outcome.confidence,
+    confidenceExplanation: outcome.confidenceExplanation,
+    article: presentArticle(outcome.article),
+    solutions: presentSolutions(toStoredSolutions(outcome.solutions)),
+    sources: outcome.sources,
+    nextQuestion: outcome.nextQuestion,
+    questions: outcome.questions,
+    steps,
+    message: outcome.message,
+    aiProvider,
+  };
+}
+
 knowledgeRouter.post(
   "/ai/diagnosis",
   requireAuth,
@@ -149,54 +183,95 @@ knowledgeRouter.post(
   asyncHandler(async (req, res) => {
     const body = parseBody(z.object({ problem: z.string().min(5) }), req, res);
     if (!body) return;
-    const articles = await prisma.knowledgeArticle.findMany({ where: { status: "VALIDATED" } });
-    const outcome = diagnose(body.problem, articles);
+    const [articles, stats] = await Promise.all([
+      prisma.knowledgeArticle.findMany({ where: { status: "VALIDATED" } }),
+      getArticleOutcomeStats(),
+    ]);
+    const outcome = diagnose(body.problem, articles, { stats });
     const enhancement = await enhanceWithGemini(body.problem, outcome, articles);
     if (enhancement) {
       outcome.message = enhancement.message;
-      outcome.questions = enhancement.questions;
-      // Gemini may surface a validated article the keywords missed; the
-      // steps shown still come from that article, never from the model.
-      if (!outcome.article && enhancement.articleSlug) {
+      // The decision-tree questions stay deterministic (one smart question
+      // at a time); Gemini only rephrases and may surface a validated
+      // article the keywords missed, inserted into the ranking with its
+      // steps taken from the article, never from the model.
+      if (enhancement.articleSlug) {
         const article = articles.find((a) => a.slug === enhancement.articleSlug);
-        if (article) {
-          outcome.article = article;
-          outcome.steps = article.steps.split("\n").map((s) => s.trim()).filter(Boolean);
-        }
+        if (article) insertGeminiSolution(outcome, article);
       }
     }
-    const session = await prisma.diagnosisSession.create({
-      data: {
-        studentId: req.user!.id,
-        problem: body.problem,
-        classification: outcome.classification,
-        confidence: outcome.confidence,
-        articleId: outcome.article?.id ?? null,
-        status: "ACTIVE",
-        report: outcome.message,
-      },
+    const { session, steps } = await createDiagnosisSession({
+      studentId: req.user!.id,
+      problem: body.problem,
+      outcome,
     });
-    for (const question of outcome.questions) {
-      await prisma.diagnosisStep.create({ data: { sessionId: session.id, question } });
-    }
-    const steps = await prisma.diagnosisStep.findMany({
-      where: { sessionId: session.id },
-      orderBy: { id: "asc" },
-    });
-    res.status(201).json({
-      session,
-      classification: outcome.classification,
-      confidence: outcome.confidence,
-      article: outcome.article
-        ? { ...outcome.article, stepsList: outcome.steps }
-        : null,
-      questions: outcome.questions,
-      steps,
-      message: outcome.message,
-      aiProvider: enhancement ? "gemini" : "rules",
-    });
+    res.status(201).json(
+      diagnosisPayload(outcome, session, steps, enhancement ? "gemini" : "rules"),
+    );
   }),
 );
+
+// NOTE: declared before /ai/diagnosis/:id/... so "history" is never
+// captured as a session id.
+knowledgeRouter.get(
+  "/ai/diagnosis/history",
+  requireAuth,
+  requireRole("STUDENT"),
+  asyncHandler(async (req, res) => {
+    const sessions = await prisma.diagnosisSession.findMany({
+      where: { studentId: req.user!.id },
+      include: {
+        article: { select: { id: true, title: true, slug: true } },
+        ticket: { select: { id: true, code: true } },
+        steps: { where: { kind: "SOLUTION_ATTEMPT" }, select: { id: true } },
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    res.json(
+      sessions.map((s) => ({
+        id: s.id,
+        problem: s.problem,
+        source: s.source,
+        status: s.status,
+        classification: s.classification,
+        confidence: s.confidence,
+        confidenceExplanation: s.confidenceExplanation,
+        articleId: s.articleId,
+        articleTitle: s.article?.title ?? null,
+        ticketId: s.ticketId,
+        ticketCode: s.ticket?.code ?? null,
+        ticket: s.ticket ? { id: s.ticket.id, code: s.ticket.code } : null,
+        triedCount: s.steps.length,
+        createdAt: s.createdAt,
+        updatedAt: s.updatedAt,
+      })),
+    );
+  }),
+);
+
+async function loadOwnedSession(
+  id: number,
+  studentId: number,
+  res: import("express").Response,
+) {
+  const session = await prisma.diagnosisSession.findUnique({
+    where: { id },
+    include: {
+      steps: { orderBy: { id: "asc" } },
+      article: true,
+      ticket: { select: { id: true, code: true } },
+    },
+  });
+  if (!session) {
+    res.status(404).json({ error: "Session de diagnostic introuvable." });
+    return null;
+  }
+  if (session.studentId !== studentId) {
+    res.status(403).json({ error: "Accès refusé." });
+    return null;
+  }
+  return session;
+}
 
 knowledgeRouter.post(
   "/ai/diagnosis/:id/answer",
@@ -206,37 +281,228 @@ knowledgeRouter.post(
     const id = paramId(req, res);
     if (!id) return;
     const body = parseBody(
-      z.object({ answer: z.string().min(1), resolved: z.boolean().optional() }),
+      z.object({
+        answer: z.string().min(1),
+        resolved: z.boolean().optional(),
+        questionId: z.string().min(1).optional(),
+      }),
       req, res,
     );
     if (!body) return;
-    const session = await prisma.diagnosisSession.findUnique({ where: { id } });
-    if (!session) { res.status(404).json({ error: "Session de diagnostic introuvable." }); return; }
-    if (session.studentId !== req.user!.id) {
-      res.status(403).json({ error: "Accès refusé." });
-      return;
-    }
-    const pendingStep = await prisma.diagnosisStep.findFirst({
-      where: { sessionId: id, answer: null },
-      orderBy: { id: "asc" },
-    });
-    if (pendingStep) {
-      await prisma.diagnosisStep.update({ where: { id: pendingStep.id }, data: { answer: body.answer } });
+    const session = await loadOwnedSession(id, req.user!.id, res);
+    if (!session) return;
+
+    // Record the answer against its question (by id when given, else the
+    // first unanswered question step).
+    const asked = body.questionId ? findDiagnosisQuestion(body.questionId) : null;
+    const targetStep = asked
+      ? session.steps.find((s) => s.kind === "QUESTION" && s.question === asked.text && !s.answer) ??
+        session.steps.find((s) => s.kind === "QUESTION" && s.question === asked.text)
+      : session.steps.find((s) => s.kind === "QUESTION" && !s.answer);
+    if (targetStep) {
+      await prisma.diagnosisStep.update({
+        where: { id: targetStep.id },
+        data: { answer: body.answer },
+      });
     } else {
       await prisma.diagnosisStep.create({
-        data: { sessionId: id, question: "Précision de l'étudiant", answer: body.answer },
+        data: {
+          sessionId: id,
+          kind: "QUESTION",
+          question: asked?.text ?? "Précision de l'étudiant",
+          answer: body.answer,
+        },
       });
     }
+
+    // Recompute with problem + all answers so far; already-tried solutions
+    // stay in the list (flagged) but never come back on top.
+    const stepsNow = await prisma.diagnosisStep.findMany({
+      where: { sessionId: id },
+      orderBy: { id: "asc" },
+    });
+    const answers = stepsNow
+      .filter((s) => s.kind === "QUESTION" && s.answer)
+      .map((s) => ({ question: s.question, answer: s.answer as string }));
+    const [articles, stats] = await Promise.all([
+      prisma.knowledgeArticle.findMany({ where: { status: "VALIDATED" } }),
+      getArticleOutcomeStats(),
+    ]);
+    const combined = [session.problem, ...answers.map((a) => a.answer)].join("\n");
+    const outcome = diagnose(combined, articles, { stats, answers });
+    const tried = triedArticleIds(stepsNow);
+    const recomputed = toStoredSolutions(outcome.solutions);
+    const previous = parseStoredSolutions(session.solutionsJson).filter(
+      (p) => !recomputed.some((r) => r.articleId === p.articleId),
+    );
+    const mergedAll = [...recomputed, ...previous];
+    const merged = [
+      ...mergedAll.filter((s) => !tried.has(s.articleId)),
+      ...mergedAll.filter((s) => tried.has(s.articleId)),
+    ];
+    const current = merged.find((s) => !tried.has(s.articleId)) ?? null;
+
+    if (!body.resolved) await syncQuestionSteps(id, outcome.questions);
     const updated = await prisma.diagnosisSession.update({
       where: { id },
-      data: body.resolved ? { status: "RESOLVED" } : {},
+      data: {
+        classification: outcome.classification,
+        confidence: outcome.confidence,
+        confidenceExplanation: outcome.confidenceExplanation,
+        solutionsJson: JSON.stringify(merged),
+        currentSolutionIndex: current ? merged.indexOf(current) : merged.length,
+        articleId: current?.articleId ?? session.articleId,
+        ...(body.resolved ? { status: "RESOLVED" } : {}),
+      },
       include: { steps: { orderBy: { id: "asc" } }, article: true },
     });
+    const currentArticle = current
+      ? articles.find((a) => a.id === current.articleId) ?? articleFromStored(current)
+      : null;
     res.json({
       session: updated,
+      classification: outcome.classification,
+      confidence: outcome.confidence,
+      confidenceExplanation: outcome.confidenceExplanation,
+      article: presentArticle(currentArticle),
+      solutions: presentSolutions(merged, tried),
+      sources: sourcesOf(merged),
+      nextQuestion: body.resolved ? null : outcome.nextQuestion,
+      questions: body.resolved ? [] : outcome.questions,
+      steps: updated.steps,
       message: body.resolved
         ? "Parfait, problème résolu grâce à la base de connaissances."
-        : "Réponse enregistrée. Si le problème persiste, escaladez vers un technicien (gratuit).",
+        : outcome.nextQuestion
+          ? "Réponse enregistrée. Une question de plus pour préciser le diagnostic."
+          : "Réponse enregistrée. Si le problème persiste, escaladez vers un technicien (gratuit).",
+      aiProvider: "rules",
+    });
+  }),
+);
+
+knowledgeRouter.post(
+  "/ai/diagnosis/:id/solution-result",
+  requireAuth,
+  requireRole("STUDENT"),
+  asyncHandler(async (req, res) => {
+    const id = paramId(req, res);
+    if (!id) return;
+    const body = parseBody(
+      z.object({ result: z.enum(["RESOLVED", "FAILED"]) }),
+      req, res,
+    );
+    if (!body) return;
+    const session = await loadOwnedSession(id, req.user!.id, res);
+    if (!session) return;
+    if (session.status === "RESOLVED") {
+      res.status(409).json({ error: "Cette session est déjà résolue." });
+      return;
+    }
+
+    let stored = parseStoredSolutions(session.solutionsJson);
+    if (stored.length === 0 && session.article) {
+      // Legacy session created before ranked solutions were persisted.
+      stored = toStoredSolutions([
+        {
+          article: session.article,
+          score: 0,
+          matchedKeywords: [],
+          successProbability: 0.5,
+          probabilityBasis:
+            "Estimation (pas une garantie) : solution validée proposée avant l'historique de classement.",
+        },
+      ]);
+    }
+    const tried = triedArticleIds(session.steps);
+    const current =
+      stored[session.currentSolutionIndex] &&
+      !tried.has(stored[session.currentSolutionIndex].articleId)
+        ? stored[session.currentSolutionIndex]
+        : stored.find((s) => !tried.has(s.articleId)) ?? null;
+    if (!current) {
+      res.json({
+        session,
+        exhausted: true,
+        article: null,
+        solutions: presentSolutions(stored, tried),
+        sources: sourcesOf(stored),
+        message:
+          "Toutes les solutions validées proposées ont déjà été essayées. " +
+          "Escaladez vers un technicien : le diagnostic et la main-d'œuvre sont gratuits, " +
+          "seule une pièce éventuelle serait payante après devis accepté.",
+      });
+      return;
+    }
+
+    // Record the attempt with the exact steps that were tried.
+    await prisma.diagnosisStep.create({
+      data: {
+        sessionId: id,
+        kind: "SOLUTION_ATTEMPT",
+        articleId: current.articleId,
+        outcome: body.result,
+        question: `Solution essayée : ${current.title}`,
+        answer: current.stepsList.join("\n"),
+      },
+    });
+    tried.add(current.articleId);
+
+    if (body.result === "RESOLVED") {
+      const updated = await prisma.diagnosisSession.update({
+        where: { id },
+        data: {
+          status: "RESOLVED",
+          articleId: current.articleId,
+          currentSolutionIndex: stored.indexOf(current),
+          solutionsJson: JSON.stringify(stored),
+        },
+        include: { steps: { orderBy: { id: "asc" } }, article: true },
+      });
+      res.json({
+        session: updated,
+        exhausted: false,
+        article: presentArticle(
+          updated.article ?? articleFromStored(current),
+        ),
+        solutions: presentSolutions(stored, tried),
+        sources: sourcesOf(stored),
+        confidenceExplanation: session.confidenceExplanation,
+        message: `Parfait, la solution « ${current.title} » a résolu le problème.`,
+      });
+      return;
+    }
+
+    // FAILED: advance to the next untried solution, never repeat a tried one.
+    const after = stored.slice(stored.indexOf(current) + 1);
+    const next =
+      after.find((s) => !tried.has(s.articleId)) ??
+      stored.find((s) => !tried.has(s.articleId)) ??
+      null;
+    const updated = await prisma.diagnosisSession.update({
+      where: { id },
+      data: {
+        articleId: next?.articleId ?? current.articleId,
+        currentSolutionIndex: next ? stored.indexOf(next) : stored.length,
+        solutionsJson: JSON.stringify(stored),
+      },
+      include: { steps: { orderBy: { id: "asc" } }, article: true },
+    });
+    const nextArticle = next
+      ? (await prisma.knowledgeArticle.findUnique({ where: { id: next.articleId } })) ??
+        articleFromStored(next)
+      : null;
+    res.json({
+      session: updated,
+      exhausted: next === null,
+      article: presentArticle(nextArticle),
+      solutions: presentSolutions(stored, tried),
+      sources: sourcesOf(stored),
+      confidenceExplanation: session.confidenceExplanation,
+      message: next
+        ? "Ça n'a pas marché, on passe à la solution suivante sans répéter les étapes déjà essayées."
+        : "Toutes les solutions validées proposées ont été essayées sans succès. " +
+          "Escaladez vers un technicien : le diagnostic et la main-d'œuvre sont gratuits, " +
+          "seule une pièce éventuelle serait payante après devis accepté.",
     });
   }),
 );
@@ -261,15 +527,8 @@ knowledgeRouter.post(
       req, res,
     );
     if (!body) return;
-    const session = await prisma.diagnosisSession.findUnique({
-      where: { id },
-      include: { steps: { orderBy: { id: "asc" } }, article: true },
-    });
-    if (!session) { res.status(404).json({ error: "Session de diagnostic introuvable." }); return; }
-    if (session.studentId !== req.user!.id) {
-      res.status(403).json({ error: "Accès refusé." });
-      return;
-    }
+    const session = await loadOwnedSession(id, req.user!.id, res);
+    if (!session) return;
     if (session.ticketId) {
       res.status(409).json({ error: "Cette session a déjà été escaladée en ticket." });
       return;
@@ -285,16 +544,51 @@ knowledgeRouter.post(
       res.status(400).json({ error: "Aucune catégorie disponible, contactez un administrateur." });
       return;
     }
+    const stored: StoredSolution[] = parseStoredSolutions(session.solutionsJson);
+    const titleById = new Map(stored.map((s) => [s.articleId, s.title]));
     const answers = session.steps
-      .filter((s) => s.answer)
+      .filter((s) => s.kind === "QUESTION" && s.answer)
       .map((s) => `- ${s.question} → ${s.answer}`)
       .join("\n");
+    const attempts = session.steps.filter((s) => s.kind === "SOLUTION_ATTEMPT");
+    const triedReport = attempts.length
+      ? attempts
+          .map((a) => {
+            const title =
+              (a.articleId != null ? titleById.get(a.articleId) : undefined) ??
+              a.question.replace(/^Solution essayée : /, "");
+            const triedSteps = (a.answer ?? "")
+              .split("\n")
+              .map((line) => line.trim())
+              .filter(Boolean)
+              .map((line, i) => `    ${i + 1}. ${line}`)
+              .join("\n");
+            return (
+              `- « ${title} » — résultat : ${a.outcome ?? "FAILED"}` +
+              (a.outcome === "FAILED" ? " (n'a pas marché)" : "") +
+              (triedSteps ? `\n  Étapes essayées :\n${triedSteps}` : "")
+            );
+          })
+          .join("\n")
+      : "Aucune solution validée essayée avant l'escalade.";
     const report = [
       `Diagnostic assisté : classification ${session.classification} (confiance ${Math.round(session.confidence * 100)} %).`,
+      `Explication de la confiance : ${
+        session.confidenceExplanation ||
+        `Confiance estimée à ${Math.round(session.confidence * 100)} % (estimation, pas une certitude).`
+      }`,
+      stored.length
+        ? `Sources validées consultées :\n${stored
+            .map((s) => `- ${s.title} (${s.slug})`)
+            .join("\n")}`
+        : session.article
+          ? `Source validée consultée : ${session.article.title} (${session.article.slug}).`
+          : "Aucune solution validée trouvée dans la base de connaissances.",
       session.article
         ? `Article validé proposé : « ${session.article.title} » (insuffisant / non résolu).`
-        : "Aucune solution validée trouvée dans la base de connaissances.",
+        : "",
       answers ? `Réponses de l'étudiant :\n${answers}` : "",
+      `Solutions déjà essayées :\n${triedReport}`,
     ]
       .filter(Boolean)
       .join("\n");
@@ -317,7 +611,11 @@ knowledgeRouter.post(
       data: { status: "ESCALATED", ticketId: ticket.id, report },
     });
     await addHistory(ticket.id, req.user!.id, "ESCALATED_FROM_DIAGNOSIS", report);
-    res.status(201).json({ ticket: presentTicket(ticket) });
+    const full = await prisma.ticket.findUniqueOrThrow({
+      where: { id: ticket.id },
+      include: ticketInclude,
+    });
+    res.status(201).json({ ticket: presentTicketDetail(full) });
   }),
 );
 

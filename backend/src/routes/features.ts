@@ -13,7 +13,14 @@ import { requireAuth, requireRole } from "../auth";
 import { asyncHandler, notify, paramId, parseBody } from "../helpers";
 import { diagnose, kindForClassification } from "../diagnosis";
 import { extractTextFromImage } from "../ocr";
-import { assessHealth } from "../health";
+import {
+  assessHealth, buildHealthMetrics, healthLabel, normalizeMetricSources,
+  type MetricSourcesInput,
+} from "../health";
+import {
+  createDiagnosisSession, getArticleOutcomeStats, presentArticle,
+  presentSolutions, toStoredSolutions,
+} from "../diagnosisSessions";
 import { buildRepairReportPdf } from "../reportPdf";
 import { canAccessTicket, ticketInclude } from "../ticketHelpers";
 import {
@@ -52,8 +59,11 @@ function imageMiddleware() {
 async function analyzeScreenshot(image: Buffer, problemText: string) {
   const ocr = await extractTextFromImage(image);
   const combined = [problemText.trim(), ocr.ok ? ocr.text : ""].filter(Boolean).join("\n");
-  const articles = await prisma.knowledgeArticle.findMany({ where: { status: "VALIDATED" } });
-  const outcome = combined ? diagnose(combined, articles) : null;
+  const [articles, stats] = await Promise.all([
+    prisma.knowledgeArticle.findMany({ where: { status: "VALIDATED" } }),
+    getArticleOutcomeStats(),
+  ]);
+  const outcome = combined ? diagnose(combined, articles, { stats }) : null;
   return { ocr, combined, outcome };
 }
 
@@ -83,8 +93,13 @@ function screenshotPayload(
     ocr: ocrBlock,
     classification: outcome?.classification ?? "AUTRE",
     confidence: outcome?.confidence ?? 0,
-    article: outcome?.article ? { ...outcome.article, stepsList: outcome.steps } : null,
+    confidenceExplanation: outcome?.confidenceExplanation ?? "",
+    article: presentArticle(outcome?.article),
+    solutions: outcome ? presentSolutions(toStoredSolutions(outcome.solutions)) : [],
+    sources: outcome?.sources ?? [],
+    nextQuestion: outcome?.nextQuestion ?? null,
     questions: outcome?.questions ?? [],
+    aiProvider: "rules",
     message: outcome
       ? outcome.message
       : "Décrivez le problème pour que je cherche une solution validée.",
@@ -137,27 +152,14 @@ featuresRouter.post(
       });
       return;
     }
-    const session = await prisma.diagnosisSession.create({
-      data: {
-        studentId: req.user!.id,
-        problem: combined,
-        classification: outcome.classification,
-        confidence: outcome.confidence,
-        articleId: outcome.article?.id ?? null,
-        status: "ACTIVE",
-        source: "SCREENSHOT",
-        ocrText: ocr.ok ? ocr.text : null,
-        ocrConfidence: ocr.confidence,
-        imageName: req.file.originalname,
-        report: outcome.message,
-      },
-    });
-    for (const question of outcome.questions) {
-      await prisma.diagnosisStep.create({ data: { sessionId: session.id, question } });
-    }
-    const steps = await prisma.diagnosisStep.findMany({
-      where: { sessionId: session.id },
-      orderBy: { id: "asc" },
+    const { session, steps } = await createDiagnosisSession({
+      studentId: req.user!.id,
+      problem: combined,
+      outcome,
+      source: "SCREENSHOT",
+      ocrText: ocr.ok ? ocr.text : null,
+      ocrConfidence: ocr.confidence,
+      imageName: req.file.originalname,
     });
     res.status(201).json({ session, steps, ...payload });
   }),
@@ -294,8 +296,20 @@ featuresRouter.delete(
 );
 
 // ---------- 5. PC health check ----------
+const metricSourceEnum = z.enum(["DETECTED", "MANUAL", "UNAVAILABLE"]);
 const healthSchema = z.object({
   consent: z.literal(true),
+  cpuUsagePercent: z.number().int().min(0).max(100).nullable().optional(),
+  metricSources: z
+    .object({
+      cpu: metricSourceEnum.optional(),
+      ram: metricSourceEnum.optional(),
+      disk: metricSourceEnum.optional(),
+      battery: metricSourceEnum.optional(),
+      temperature: metricSourceEnum.optional(),
+      windowsUpdate: metricSourceEnum.optional(),
+    })
+    .optional(),
   storageTotalGb: z.number().min(0).max(100_000).nullable().optional(),
   storageFreeGb: z.number().min(0).max(100_000).nullable().optional(),
   ramTotalGb: z.number().min(0).max(10_000).nullable().optional(),
@@ -309,11 +323,42 @@ const healthSchema = z.object({
   source: z.enum(["MANUAL", "DETECTED", "MIXED"]).optional(),
 });
 
-function presentSnapshot<T extends { warnings: string; recommendations: string }>(s: T) {
+function presentSnapshot<
+  T extends {
+    warnings: string;
+    recommendations: string;
+    score: number;
+    metricSourcesJson?: string;
+    cpuUsagePercent?: number | null;
+    storageTotalGb?: number | null;
+    storageFreeGb?: number | null;
+    ramTotalGb?: number | null;
+    ramUsedGb?: number | null;
+    batteryHealthPercent?: number | null;
+    temperatureC?: number | null;
+    osUpdateStatus?: string;
+  },
+>(s: T) {
   const parse = (v: string) => {
     try { return JSON.parse(v) as string[]; } catch { return []; }
   };
-  return { ...s, warnings: parse(s.warnings), recommendations: parse(s.recommendations) };
+  let claimed: MetricSourcesInput = {};
+  try {
+    claimed = JSON.parse(s.metricSourcesJson || "{}") as MetricSourcesInput;
+  } catch {
+    claimed = {};
+  }
+  // Re-normalize on read too: legacy rows without sources get MANUAL for
+  // present values and UNAVAILABLE for missing ones, never DETECTED.
+  const metricSources = normalizeMetricSources({ ...s, metricSources: claimed });
+  return {
+    ...s,
+    warnings: parse(s.warnings),
+    recommendations: parse(s.recommendations),
+    label: healthLabel(s.score),
+    metricSources,
+    metrics: buildHealthMetrics({ ...s, metricSources }),
+  };
 }
 
 featuresRouter.post(
@@ -343,7 +388,7 @@ featuresRouter.post(
     const assessment = assessHealth(body);
     if (assessment.scoredFactors.length === 0) {
       res.status(400).json({
-        error: "Renseignez au moins une mesure (stockage, RAM, batterie, température ou mises à jour).",
+        error: "Renseignez au moins une mesure (processeur, stockage, RAM, batterie, température ou mises à jour).",
       });
       return;
     }
@@ -359,6 +404,8 @@ featuresRouter.post(
         batteryHealthPercent: body.batteryHealthPercent ?? null,
         batteryCycles: body.batteryCycles ?? null,
         temperatureC: body.temperatureC ?? null,
+        cpuUsagePercent: body.cpuUsagePercent ?? null,
+        metricSourcesJson: JSON.stringify(normalizeMetricSources(body)),
         osUpdateStatus: body.osUpdateStatus ?? "UNKNOWN",
         source: body.source ?? "MANUAL",
         score: assessment.score,

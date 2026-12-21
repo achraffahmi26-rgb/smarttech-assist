@@ -85,6 +85,64 @@ export function AuthScreen() {
   );
 }
 
+/* --- Agrégats dashboard étudiant : lecture défensive (nouveau contrat
+   role-aware comme ancien backend), repli sur tickets/notifications. --- */
+const dashPick = (obj: any, keys: string[]) => {
+  for (const k of keys) if (obj?.[k] != null) return obj[k];
+  return undefined;
+};
+const dashList = (obj: any, keys: string[]): any[] => {
+  const v = dashPick(obj, keys);
+  if (Array.isArray(v)) return v;
+  if (Array.isArray(v?.items)) return v.items;
+  if (Array.isArray(v?.data)) return v.data;
+  return [];
+};
+/** Compteurs par statut : objet, tableau {status,count}, ou clés groupées. */
+function statusCountsOf(dash: any, tickets: any[]) {
+  const groups = { open: 0, waiting: 0, resolved: 0, cancelled: 0 };
+  const addStatus = (status: string, n: number) => {
+    const s = String(status || '').toUpperCase();
+    if (['NOUVEAU', 'EN_ANALYSE', 'ASSIGNE', 'EN_COURS', 'OPEN', 'OUVERT', 'ENCOURS'].includes(s)) groups.open += n;
+    else if (s.startsWith('EN_ATTENTE') || ['WAITING', 'ENATTENTE'].includes(s)) groups.waiting += n;
+    else if (['RESOLU', 'CLOTURE', 'RESOLVED', 'CLOSED'].includes(s)) groups.resolved += n;
+    else if (['ANNULE', 'CANCELLED', 'CANCELED'].includes(s)) groups.cancelled += n;
+  };
+  const raw = dashPick(dash, ['statusCounts', 'ticketsByStatus', 'byStatus', 'statusSummary', 'ticketStatusCounts']);
+  let found = false;
+  if (Array.isArray(raw)) {
+    raw.forEach((e: any) => { const n = Number(e?.count ?? e?.value ?? e?.total); if (Number.isFinite(n)) { found = true; addStatus(e?.status || e?.key || e?.label, n); } });
+  } else if (raw && typeof raw === 'object') {
+    Object.entries(raw).forEach(([k, v]) => { const n = Number(v); if (Number.isFinite(n)) { found = true; addStatus(k, n); } });
+  }
+  if (!found) {
+    const grouped: Array<[keyof typeof groups, string[]]> = [
+      ['open', ['openTickets', 'openCount', 'ticketsOpen']],
+      ['waiting', ['waitingTickets', 'waitingCount', 'pendingTickets']],
+      ['resolved', ['resolvedTickets', 'resolvedCount', 'closedTickets']],
+      ['cancelled', ['cancelledTickets', 'cancelledCount']],
+    ];
+    grouped.forEach(([g, keys]) => {
+      const v = dashPick(dash, keys) ?? dashPick(dash?.stats, keys) ?? dashPick(dash?.summary, keys);
+      if (v != null && Number.isFinite(Number(v))) { found = true; groups[g] = Number(v); }
+    });
+  }
+  if (!found) tickets.forEach((t: any) => addStatus(t.status, 1));
+  return groups;
+}
+function alertText(a: any): string {
+  if (typeof a === 'string') return a;
+  const device = a?.device ? [a.device.brand, a.device.model].filter(Boolean).join(' ') : a?.deviceName;
+  const main = a?.message || a?.title || a?.warning || a?.detail || a?.label || 'Alerte santé du PC';
+  return device ? `${device} : ${main}` : String(main);
+}
+function notifText(n: any): { title: string; body?: string } {
+  return {
+    title: String(n?.title || n?.message || n?.body || 'Notification'),
+    body: n?.title && (n?.body || n?.message) ? String(n.body || n.message) : undefined,
+  };
+}
+
 /* ---------------- HOME (étudiant) — forme approuvée par Fahmi ---------------- */
 export function HomeScreen({ nav }: { nav: Nav }) {
   const user = useAuth((s) => s.user)!;
@@ -92,6 +150,14 @@ export function HomeScreen({ nav }: { nav: Nav }) {
   const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
   const notifQ = useQuery({ queryKey: ['notifications'], queryFn: () => api.notifications() });
   const incidentsQ = useQuery({ queryKey: ['incidents-available'], queryFn: () => api.incidentsAvailable() });
+  const dashQ = useQuery({ queryKey: ['dashboard'], queryFn: () => api.dashboard() });
+  const dash: any = dashQ.data || {};
+  const dashNextAppt = dashPick(dash, ['nextAppointment', 'nextIntervention', 'upcomingAppointment', 'appointment']);
+  // Repli ancien backend : ne charger les RDV que si le dashboard ne les donne pas.
+  const apptsQ = useQuery({
+    queryKey: ['appointments'], queryFn: () => api.appointments(),
+    enabled: dashQ.isFetched && !dashNextAppt,
+  });
   const incident = asArray(incidentsQ.data)[0];
   const tickets = asArray(ticketsQ.data);
   const unread = asArray(notifQ.data).filter((n: any) => !n.readAt && !n.isRead).length;
@@ -100,6 +166,35 @@ export function HomeScreen({ nav }: { nav: Nav }) {
     || tickets.find((t: any) => t.status === 'EN_ATTENTE_APPROBATION');
   const wide = useWide();
   const openCount = tickets.filter((t: any) => !['RESOLU', 'CLOTURE', 'ANNULE'].includes(t.status)).length;
+  const counts = statusCountsOf(dash, tickets);
+  const statusChips = [
+    { label: 'En cours', value: counts.open, color: colors.teal, bg: colors.tealSoft },
+    { label: 'En attente de moi', value: counts.waiting, color: colors.purple, bg: colors.purpleSoft },
+    { label: 'Résolus', value: counts.resolved, color: colors.green, bg: colors.greenSoft },
+    ...(counts.cancelled > 0 ? [{ label: 'Annulés', value: counts.cancelled, color: colors.slate, bg: colors.slateSoft }] : []),
+  ];
+  const nextAppt = dashNextAppt || asArray(apptsQ.data)
+    .filter((a: any) => !['ANNULE', 'CANCELLED'].includes(String(a.status || '').toUpperCase())
+      && new Date(a.startsAt || a.startAt || a.date).getTime() > Date.now() - 3600_000)
+    .sort((a: any, b: any) => new Date(a.startsAt || a.startAt || a.date).getTime() - new Date(b.startsAt || b.startAt || b.date).getTime())[0];
+  const repairsRaw = dashPick(dash, ['repairHistory', 'repairs', 'recentRepairs']);
+  const repairsList: any[] = Array.isArray(repairsRaw) ? repairsRaw
+    : Array.isArray(repairsRaw?.items) ? repairsRaw.items
+    : repairsRaw?.latest ? [repairsRaw.latest] : [];
+  const resolvedTickets = tickets.filter((t: any) => ['RESOLU', 'CLOTURE'].includes(t.status));
+  const repairCount = Number(repairsRaw?.count ?? dashPick(dash, ['repairCount', 'repairsCount'])
+    ?? (repairsList.length || resolvedTickets.length));
+  const latestRepair = repairsList[0] || (resolvedTickets[0]
+    ? { summary: resolvedTickets[0].title, createdAt: resolvedTickets[0].updatedAt || resolvedTickets[0].createdAt }
+    : null);
+  const healthAlerts: any[] = dashList(dash, ['healthAlerts', 'pcHealthAlerts', 'healthWarnings'])
+    .concat(dashList(dash?.health, ['alerts', 'warnings']))
+    .filter((a: any, i: number, arr: any[]) => arr.findIndex((x: any) => alertText(x) === alertText(a)) === i);
+  const unreadSorted = (list: any[]) => list
+    .filter((n: any) => !n.readAt && !n.isRead)
+    .sort((a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+  const dashNotifs = unreadSorted(dashList(dash, ['importantNotifications', 'notifications']));
+  const importantNotifs = dashNotifs.length ? dashNotifs : unreadSorted(asArray(notifQ.data));
   const quick = [
     { icon: 'ticket', label: 'Mes tickets', meta: `${openCount} en cours`, go: () => nav.setTab('tickets') },
     { icon: 'calendar', label: 'Rendez-vous', meta: 'Réserver un créneau', go: () => nav.go('appointments') },
@@ -199,6 +294,107 @@ export function HomeScreen({ nav }: { nav: Nav }) {
             <MiniStepper status={latest.status} />
           </Card>
         )}
+      {/* --- Sections décisionnelles (dashboard role-aware, replis locaux) --- */}
+      <SectionTitle>Vue d’ensemble</SectionTitle>
+      <Card style={{ borderRadius: 20, padding: 18, marginBottom: 12 }}>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {statusChips.map((c) => (
+            <Pressable key={c.label} onPress={() => nav.setTab('tickets')}
+              style={{ flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: c.bg, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8 }}>
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.color }} />
+              <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 13 }}>{c.label} · {c.value}</Text>
+            </Pressable>
+          ))}
+        </View>
+        <Text style={[styles.muted, { fontSize: 12, marginTop: 10 }]}>
+          {counts.waiting > 0
+            ? 'Un ticket attend votre réponse ou votre décision : ouvrez-le pour débloquer la suite.'
+            : counts.open > 0
+              ? 'Vos demandes en cours sont suivies par les techniciens, sans frais.'
+              : 'Rien en cours : décrivez un problème à l’assistant IA quand vous en avez un.'}
+        </Text>
+      </Card>
+
+      <Card onPress={() => nav.go('appointments')} style={{ borderRadius: 20, padding: 18, marginBottom: 12 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: colors.tealSoft, alignItems: 'center', justifyContent: 'center' }}>
+            <Icon name="calendar" size={21} color={colors.teal} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.navy }}>Prochaine intervention</Text>
+            {nextAppt ? (
+              <Text style={[styles.muted, { fontSize: 13, marginTop: 3, lineHeight: 19 }]}>
+                {fmtDate(nextAppt.startsAt || nextAppt.startAt || nextAppt.date)}
+                {nextAppt.technician ? ` · ${fullName(nextAppt.technician)}` : ''}
+                {nextAppt.ticket?.code ? ` · Ticket ${nextAppt.ticket.code}` : nextAppt.ticket?.title ? ` · ${nextAppt.ticket.title}` : ''}
+                {nextAppt.location ? ` · ${nextAppt.location}` : ''}
+              </Text>
+            ) : (
+              <Text style={[styles.muted, { fontSize: 13, marginTop: 3 }]}>
+                Aucun rendez-vous à venir. Réservez un créneau gratuit si vous préférez voir un technicien.
+              </Text>
+            )}
+          </View>
+          <Icon name="chevron-right" size={20} color={colors.muted} />
+        </View>
+      </Card>
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
+        <Card onPress={() => nav.go('mypc')} style={{ flexGrow: 1, flexBasis: '46%', minWidth: 150, borderRadius: 20, padding: 18 }}>
+          <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: colors.tealSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
+            <Icon name="wrench" size={21} color={colors.teal} />
+          </View>
+          <Text style={{ fontSize: 16, fontWeight: '800', color: colors.navy }}>Historique de réparations</Text>
+          <Text style={[styles.muted, { fontSize: 13, marginTop: 3, lineHeight: 19 }]}>
+            {repairCount > 0
+              ? `${repairCount} réparation(s)${latestRepair ? ` · dernière : ${latestRepair.summary || latestRepair.title || latestRepair.ticket?.title || fmtDate(latestRepair.createdAt || latestRepair.date)}` : ''}`
+              : 'Aucune réparation pour le moment.'}
+          </Text>
+        </Card>
+        <Card onPress={() => nav.go('mypc')} style={{ flexGrow: 1, flexBasis: '46%', minWidth: 150, borderRadius: 20, padding: 18 }}>
+          <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: healthAlerts.length ? colors.orangeSoft : colors.tealSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
+            <Icon name="heart-pulse" size={21} color={healthAlerts.length ? colors.orange : colors.teal} />
+          </View>
+          <Text style={{ fontSize: 16, fontWeight: '800', color: colors.navy }}>Santé du PC</Text>
+          {healthAlerts.length > 0 ? (
+            <View style={{ marginTop: 4, gap: 4 }}>
+              {healthAlerts.slice(0, 3).map((a: any, i: number) => (
+                <Text key={a?.id || i} style={{ color: colors.orange, fontSize: 13, lineHeight: 18 }}>⚠ {alertText(a)}</Text>
+              ))}
+              {healthAlerts.length > 3 ? <Text style={[styles.muted, { fontSize: 12 }]}>+ {healthAlerts.length - 3} autre(s) alerte(s)</Text> : null}
+            </View>
+          ) : (
+            <Text style={[styles.muted, { fontSize: 13, marginTop: 3, lineHeight: 19 }]}>
+              Aucune alerte. Lancez un contrôle depuis Mon PC pour prévenir les pannes.
+            </Text>
+          )}
+        </Card>
+      </View>
+
+      <Card style={{ borderRadius: 20, padding: 18, marginBottom: 16 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: importantNotifs.length ? 8 : 0 }}>
+          <Icon name="bell" size={19} color={colors.teal} />
+          <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.navy }}>Notifications importantes</Text>
+          <Pressable onPress={() => nav.go('notifications')}>
+            <Text style={{ color: colors.accent, fontWeight: '700', fontSize: 13 }}>Tout voir →</Text>
+          </Pressable>
+        </View>
+        {importantNotifs.length === 0 ? (
+          <Text style={[styles.muted, { fontSize: 13, marginTop: 6 }]}>Rien d’important à signaler pour le moment.</Text>
+        ) : importantNotifs.slice(0, 3).map((n: any, i: number) => {
+          const { title, body } = notifText(n);
+          const ticketId = n.ticketId || n.ticket?.id;
+          return (
+            <Pressable key={n.id || i} onPress={() => (ticketId ? nav.go('ticket', { id: ticketId }) : nav.go('notifications'))}
+              style={{ paddingVertical: 9, borderTopWidth: i > 0 ? 1 : 0, borderTopColor: colors.border }}>
+              <Text style={{ color: colors.text, fontWeight: '700', lineHeight: 20 }} numberOfLines={2}>{title}</Text>
+              {body ? <Text style={[styles.muted, { fontSize: 13, marginTop: 2 }]} numberOfLines={2}>{body}</Text> : null}
+              <Text style={[styles.muted, { fontSize: 12, marginTop: 2 }]}>{fmtDate(n.createdAt)}{ticketId ? ' · ouvrir le ticket' : ''}</Text>
+            </Pressable>
+          );
+        })}
+      </Card>
+
       <FreeBanner />
     </Screen>
   );
@@ -363,6 +559,144 @@ const ALL_STATUSES = Object.keys(statusMeta('NOUVEAU') ? {
   EN_ATTENTE_APPROBATION: 1, RESOLU: 1, CLOTURE: 1, ANNULE: 1,
 } : {});
 
+/* --- Chronologie du ticket : timeline backend, repli history, puis
+   événement de création synthétisé depuis le ticket lui-même. --- */
+const ROLE_FR: Record<string, string> = {
+  STUDENT: 'Étudiant', TECHNICIAN: 'Technicien', ADMIN: 'Administrateur', SYSTEM: 'Système',
+};
+function timelineMeta(actionRaw: any, item: any): { label: string; icon: string; color: string; bg: string } {
+  const a = String(actionRaw || '').toUpperCase();
+  if (item?.toStatus && (a.includes('STATUS') || !a)) {
+    const m = statusMeta(item.toStatus);
+    return { label: m.label, icon: 'refresh', color: m.color, bg: m.bg };
+  }
+  if (/QUOTE.*(ACCEPT|APPROV)|ACCEPT.*QUOTE|DEVIS.*ACCEPT/.test(a))
+    return { label: 'Devis accepté par l’étudiant', icon: 'check-circle', color: colors.green, bg: colors.greenSoft };
+  if (/QUOTE.*(REFUS|REJECT|DECLIN)|REFUS.*DEVIS/.test(a))
+    return { label: 'Devis refusé par l’étudiant', icon: 'x', color: colors.red, bg: colors.redSoft };
+  if (/QUOTE|DEVIS/.test(a))
+    return { label: 'Devis de pièce proposé', icon: 'file', color: colors.orange, bg: colors.orangeSoft };
+  if (/REPAIR|REPARATION|INTERVENTION/.test(a))
+    return { label: 'Réparation effectuée', icon: 'wrench', color: colors.teal, bg: colors.tealSoft };
+  if (/RESOLV|RESOLU/.test(a))
+    return { label: 'Problème résolu', icon: 'check-circle', color: colors.green, bg: colors.greenSoft };
+  if (/CLOS|CLOTUR/.test(a))
+    return { label: 'Ticket clôturé', icon: 'check', color: colors.slate, bg: colors.slateSoft };
+  if (/CANCEL|ANNUL/.test(a))
+    return { label: 'Ticket annulé', icon: 'x', color: colors.slate, bg: colors.slateSoft };
+  if (/ASSIGN|CLAIM|PRIS|ATTRIBU/.test(a))
+    return { label: 'Technicien assigné', icon: 'user', color: colors.blue, bg: colors.blueSoft };
+  if (/APPOINTMENT|RENDEZ|RDV/.test(a))
+    return { label: 'Rendez-vous', icon: 'calendar', color: colors.teal, bg: colors.tealSoft };
+  if (/MESSAGE|COMMENT|REPONSE/.test(a))
+    return { label: 'Message', icon: 'message', color: colors.accent, bg: colors.accentSoft };
+  if (/REMOTE|DISTANCE/.test(a))
+    return { label: 'Assistance à distance', icon: 'monitor', color: colors.purple, bg: colors.purpleSoft };
+  if (/AI|DIAGNOS|ESCALAD|TRANSFERT/.test(a))
+    return { label: 'Diagnostic IA / transfert', icon: 'sparkles', color: colors.teal, bg: colors.tealSoft };
+  if (/FEEDBACK|AVIS|EVALUATION|RATING/.test(a))
+    return { label: 'Avis de l’étudiant', icon: 'star', color: colors.orange, bg: colors.orangeSoft };
+  if (/ATTACH|PIECE_JOINTE|UPLOAD|FICHIER/.test(a))
+    return { label: 'Pièce jointe ajoutée', icon: 'paperclip', color: colors.slate, bg: colors.slateSoft };
+  if (/CREAT|OUVERT|SOUMIS/.test(a))
+    return { label: 'Ticket créé', icon: 'ticket', color: colors.navy, bg: colors.accentSoft };
+  if (/STATUS|STATUT/.test(a))
+    return { label: 'Statut mis à jour', icon: 'refresh', color: colors.accent, bg: colors.accentSoft };
+  return { label: 'Mise à jour', icon: 'clock', color: colors.accent, bg: colors.accentSoft };
+}
+function timelineDetail(item: any, actionRaw: any): string | undefined {
+  const a = String(actionRaw || '').toUpperCase();
+  let detail = String(item?.detail || item?.note || item?.description || '').trim();
+  const price = item?.priceMad ?? item?.quote?.priceMad ?? item?.amountMad;
+  const part = item?.partName || item?.quote?.partName;
+  if (/QUOTE|DEVIS/.test(a)) {
+    const bits: string[] = [];
+    if (part && !detail.includes(String(part))) bits.push(String(part));
+    if (price != null && !detail.includes(String(price))) bits.push(`${price} MAD`);
+    if (!/0\s*MAD/.test(detail)) bits.push('main-d’œuvre 0 MAD');
+    if (/ACCEPT|APPROV/.test(a) && !/explicite/i.test(detail)) bits.push('acceptation explicite de l’étudiant');
+    if (bits.length) detail = [detail, bits.join(' · ')].filter(Boolean).join(' · ');
+  } else if (/REPAIR|REPARATION/.test(a) && detail && !/0\s*MAD/.test(detail)) {
+    detail = `${detail} · main-d’œuvre 0 MAD`;
+  }
+  if (!detail && item?.fromStatus && item?.toStatus) {
+    detail = `${statusMeta(item.fromStatus).label} → ${statusMeta(item.toStatus).label}`;
+  }
+  return detail || undefined;
+}
+function timelineActor(item: any): string | undefined {
+  const actor = item?.actor;
+  const name = typeof actor === 'string' ? actor
+    : actor ? fullName(actor) : item?.actorName || undefined;
+  const roleRaw = (typeof actor === 'object' && actor?.role) || item?.actorRole;
+  const role = roleRaw ? ROLE_FR[String(roleRaw).toUpperCase()] || String(roleRaw) : undefined;
+  if (name && name !== '—') return role ? `${name} (${role})` : name;
+  return role;
+}
+function buildTimeline(t: any): any[] {
+  const raw: any[] = Array.isArray(t.timeline) && t.timeline.length ? t.timeline
+    : Array.isArray(t.history) ? t.history : [];
+  const items = raw.filter(Boolean).map((item: any, i: number) => {
+    const action = item.action || item.type || item.event;
+    const meta = timelineMeta(action, item);
+    return {
+      id: item.id || `tl-${i}`,
+      label: item.label || meta.label,
+      icon: meta.icon, color: meta.color, bg: meta.bg,
+      detail: timelineDetail(item, action),
+      actor: timelineActor(item),
+      createdAt: item.createdAt || item.date || item.at,
+      order: i,
+    };
+  });
+  if (items.length === 0 && t.createdAt) {
+    items.push({
+      id: 'tl-created', label: 'Ticket créé', icon: 'ticket',
+      color: colors.navy, bg: colors.accentSoft,
+      detail: t.title || undefined,
+      actor: t.student ? `${fullName(t.student)} (Étudiant)` : undefined,
+      createdAt: t.createdAt, order: 0,
+    });
+  }
+  // Chronologique croissant ; à date égale/absente, ordre d'origine conservé.
+  return items.sort((x, y) => {
+    const dx = new Date(x.createdAt || 0).getTime();
+    const dy = new Date(y.createdAt || 0).getTime();
+    if (Number.isFinite(dx) && Number.isFinite(dy) && dx !== dy) return dx - dy;
+    return x.order - y.order;
+  });
+}
+function TicketTimeline({ ticket }: { ticket: any }) {
+  const items = buildTimeline(ticket);
+  if (items.length === 0) return null;
+  return (
+    <>
+      <SectionTitle>Chronologie du ticket</SectionTitle>
+      <Card>
+        {items.map((item: any, i: number) => (
+          <View key={item.id} style={{ flexDirection: 'row', gap: 12 }}>
+            <View style={{ alignItems: 'center', width: 34 }}>
+              <View style={{ width: 34, height: 34, borderRadius: 17, backgroundColor: item.bg, alignItems: 'center', justifyContent: 'center' }}>
+                <Icon name={item.icon} size={17} color={item.color} />
+              </View>
+              {i < items.length - 1 ? (
+                <View style={{ width: 2, flex: 1, minHeight: 22, backgroundColor: colors.border, marginVertical: 4 }} />
+              ) : null}
+            </View>
+            <View style={{ flex: 1, paddingBottom: i < items.length - 1 ? 18 : 2 }}>
+              <Text style={{ color: colors.navy, fontWeight: '800', lineHeight: 20 }}>{item.label}</Text>
+              {item.detail ? <Text style={[styles.muted, { marginTop: 2, lineHeight: 20 }]}>{item.detail}</Text> : null}
+              <Text style={[styles.muted, { fontSize: 12, marginTop: 3 }]}>
+                {[item.actor, item.createdAt ? fmtDate(item.createdAt) : null].filter(Boolean).join(' · ')}
+              </Text>
+            </View>
+          </View>
+        ))}
+      </Card>
+    </>
+  );
+}
+
 export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
   const qc = useQueryClient();
   const user = useAuth((s) => s.user)!;
@@ -390,7 +724,6 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
   const meta = statusMeta(t.status);
   const quotes = t.quotes || t.partQuotes || [];
   const messages = t.messages || [];
-  const history = t.history || [];
   const closed = ['CLOTURE', 'ANNULE'].includes(t.status);
 
   return (
@@ -610,23 +943,7 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
         </Card>
       ) : null}
 
-      {history.length > 0 && (
-        <>
-          <SectionTitle>Historique</SectionTitle>
-          <Card>
-            {history.map((h: any, i: number) => (
-              <View key={h.id || i} style={{ flexDirection: 'row', gap: 12, paddingVertical: 8, borderBottomWidth: i < history.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
-                <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent, marginTop: 5 }} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.text, fontWeight: '600' }}>{h.toStatus ? statusMeta(h.toStatus).label : h.action || h.note || 'Mise à jour'}</Text>
-                  {h.note && h.toStatus ? <Text style={styles.muted}>{h.note}</Text> : null}
-                  <Text style={[styles.muted, { fontSize: 12 }]}>{fmtDate(h.createdAt)}{h.actor ? ` · ${fullName(h.actor)}` : ''}</Text>
-                </View>
-              </View>
-            ))}
-          </Card>
-        </>
-      )}
+      <TicketTimeline ticket={t} />
 
       {!closed && user.role === 'STUDENT' && (
         <View style={{ marginTop: 20 }}>
@@ -643,7 +960,143 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
 }
 
 /* ---------------- ASSISTANT IA ---------------- */
-interface AiMsg { from: 'user' | 'ai'; text: string; article?: any; confidence?: number; classification?: string; steps?: string[]; questions?: string[]; ocr?: any }
+interface AiMsg {
+  from: 'user' | 'ai';
+  text: string;
+  article?: any;
+  confidence?: number;
+  confidenceExplanation?: string;
+  classification?: string;
+  steps?: string[];
+  questions?: Array<string | { text?: string }>;
+  nextQuestion?: { id?: string; text: string; options: string[] } | null;
+  solutions?: any[];
+  sources?: Array<{ id?: string; title: string; slug?: string }>;
+  currentSolutionIndex?: number;
+  exhausted?: boolean;
+  ocr?: any;
+}
+
+/** 0..1 (ou déjà 0..100 côté ancien backend) -> pourcentage entier, ou null. */
+function pctOf(v: any): number | null {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  return Math.round(n <= 1 ? n * 100 : n);
+}
+
+function questionText(q: any): string {
+  return typeof q === 'string' ? q : String(q?.text || q?.label || '');
+}
+
+/**
+ * Normalise une réponse de diagnostic, nouveau contrat comme ancien :
+ * - solutions classées (à défaut, l'article courant devient la solution n°1,
+ *   sans probabilité inventée) ;
+ * - sources validées (à défaut, déduites des solutions / de l'article) ;
+ * - une seule question suivante (nextQuestion, sinon 1re question legacy) ;
+ * - index de la solution en cours (session, sinon correspondance article).
+ */
+function normalizeDiagnosis(d: any, fallbackText: string): AiMsg {
+  const article = d?.article || null;
+  let solutions: any[] = Array.isArray(d?.solutions) ? d.solutions.filter(Boolean) : [];
+  if (solutions.length === 0 && article) {
+    solutions = [{
+      rank: 1,
+      articleId: article.id,
+      title: article.title,
+      slug: article.slug,
+      stepsList: article.stepsList || [],
+      source: { id: article.id, title: article.title, slug: article.slug },
+    }];
+  }
+  solutions = solutions.map((s: any, i: number) => ({ ...s, rank: s.rank ?? i + 1 }));
+
+  const seen = new Set<string>();
+  const sources: AiMsg['sources'] = [];
+  const addSource = (s: any) => {
+    const title = s?.title || s?.name;
+    if (!title) return;
+    const key = String(s.id || title).toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    sources.push({ id: s.id, title: String(title), slug: s.slug });
+  };
+  (Array.isArray(d?.sources) ? d.sources : []).forEach(addSource);
+  solutions.forEach((s: any) => addSource(s.source || (s.title ? { id: s.articleId, title: s.title, slug: s.slug } : null)));
+  if (article) addSource(article);
+
+  let currentSolutionIndex: number | undefined =
+    d?.session?.currentSolutionIndex ?? d?.currentSolutionIndex ?? undefined;
+  if (currentSolutionIndex == null && solutions.length > 0) {
+    const idx = article
+      ? solutions.findIndex((s: any) =>
+          (s.articleId && article.id && s.articleId === article.id) ||
+          (s.slug && article.slug && s.slug === article.slug) ||
+          (s.title && article.title && s.title === article.title))
+      : -1;
+    currentSolutionIndex = idx >= 0 ? idx : 0;
+  }
+  if (currentSolutionIndex != null && solutions.length > 0) {
+    currentSolutionIndex = Math.min(Math.max(0, currentSolutionIndex), solutions.length - 1);
+  }
+
+  const rawNext = d?.nextQuestion;
+  const legacyQuestions: any[] = Array.isArray(d?.questions) ? d.questions.filter((q: any) => questionText(q)) : [];
+  let nextQuestion: AiMsg['nextQuestion'] = null;
+  if (rawNext && questionText(rawNext)) {
+    const options = (Array.isArray(rawNext.options) ? rawNext.options : [])
+      .map((o: any) => (typeof o === 'string' ? o : String(o?.label || o?.value || o?.text || '')))
+      .filter(Boolean);
+    nextQuestion = { id: rawNext.id, text: questionText(rawNext), options };
+  } else if (legacyQuestions.length > 0) {
+    // Ancien contrat : une seule question à la fois, jamais toute la liste.
+    nextQuestion = { text: questionText(legacyQuestions[0]), options: [] };
+  }
+
+  const current = currentSolutionIndex != null ? solutions[currentSolutionIndex] : undefined;
+  return {
+    from: 'ai',
+    text: d?.message || d?.reply || fallbackText,
+    article,
+    confidence: d?.session?.confidence ?? d?.confidence,
+    confidenceExplanation: d?.confidenceExplanation || d?.session?.confidenceExplanation,
+    classification: d?.session?.classification ?? d?.classification,
+    steps: current?.stepsList || article?.stepsList || [],
+    questions: legacyQuestions,
+    nextQuestion,
+    solutions,
+    sources,
+    currentSolutionIndex,
+    exhausted: !!d?.exhausted,
+    ocr: d?.ocr,
+  };
+}
+
+const DIAGNOSIS_STATUS_FR: Record<string, { label: string; color: string; bg: string }> = {
+  EN_COURS: { label: 'En cours', color: colors.teal, bg: colors.tealSoft },
+  IN_PROGRESS: { label: 'En cours', color: colors.teal, bg: colors.tealSoft },
+  ACTIVE: { label: 'En cours', color: colors.teal, bg: colors.tealSoft },
+  OUVERTE: { label: 'En cours', color: colors.teal, bg: colors.tealSoft },
+  RESOLU: { label: 'Résolu', color: colors.green, bg: colors.greenSoft },
+  RESOLUE: { label: 'Résolu', color: colors.green, bg: colors.greenSoft },
+  RESOLVED: { label: 'Résolu', color: colors.green, bg: colors.greenSoft },
+  ESCALADE: { label: 'Transféré à un technicien', color: colors.orange, bg: colors.orangeSoft },
+  ESCALATED: { label: 'Transféré à un technicien', color: colors.orange, bg: colors.orangeSoft },
+  TRANSFERE: { label: 'Transféré à un technicien', color: colors.orange, bg: colors.orangeSoft },
+  EXHAUSTED: { label: 'Solutions épuisées', color: colors.orange, bg: colors.orangeSoft },
+  EPUISE: { label: 'Solutions épuisées', color: colors.orange, bg: colors.orangeSoft },
+  ABANDONNE: { label: 'Abandonné', color: colors.slate, bg: colors.slateSoft },
+  CLOTURE: { label: 'Clôturé', color: colors.slate, bg: colors.slateSoft },
+};
+function diagnosisStatusMeta(status?: string) {
+  const key = String(status || '').toUpperCase();
+  return DIAGNOSIS_STATUS_FR[key] || {
+    label: status ? String(status).replace(/_/g, ' ').toLowerCase() : 'Statut inconnu',
+    color: colors.muted, bg: colors.slateSoft,
+  };
+}
+
 export function AiScreen({ nav }: { nav: Nav }) {
   const qc = useQueryClient();
   const [msgs, setMsgs] = useState<AiMsg[]>([{ from: 'ai', text: 'Bonjour ! Décrivez le problème de votre PC (ou joignez une capture). Je vous guide étape par étape, gratuitement.' }]);
@@ -653,35 +1106,75 @@ export function AiScreen({ nav }: { nav: Nav }) {
   const [doneSteps, setDoneSteps] = useState<Record<string, boolean>>({});
   const [voiceNote, setVoiceNote] = useState('');
   const [ended, setEnded] = useState<'' | 'resolved' | 'escalated'>('');
+  const [exhausted, setExhausted] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const scrollRef = useRef<any>(null);
   const push = (m: AiMsg) => setMsgs((prev) => [...prev, m]);
+  const refreshHistory = () => qc.invalidateQueries({ queryKey: ['ai-diagnosis-history'] });
+
+  const historyQ = useQuery({
+    queryKey: ['ai-diagnosis-history'],
+    queryFn: () => api.aiDiagnosisHistory(),
+    enabled: showHistory,
+  });
+  const history = asArray(historyQ.data)
+    .slice()
+    .sort((a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
 
   const start = useMutation({
     mutationFn: (problem: string) => (image ? api.aiDiagnosisScreenshot(image, problem) : api.aiDiagnosis(problem)),
     onSuccess: (d: any) => {
       setSessionId(d.session?.id || d.id);
-      push({
-        from: 'ai',
-        text: d.message || 'Voici ce que je propose.',
-        article: d.article, confidence: d.session?.confidence ?? d.confidence, classification: d.session?.classification ?? d.classification,
-        steps: d.article?.stepsList || [], questions: d.questions || [], ocr: d.ocr,
-      });
+      push(normalizeDiagnosis(d, 'Voici ce que je propose.'));
+      refreshHistory();
     },
     onError: (e: any) => push({ from: 'ai', text: `Je n’ai pas pu analyser (${e.message}). Vous pouvez créer un ticket directement : un technicien prendra le relais.` }),
   });
   const answer = useMutation({
     mutationFn: (a: string) => api.aiAnswer(sessionId!, a),
-    onSuccess: (d: any) => push({
-      from: 'ai', text: d.message || d.reply || 'Merci pour la précision. Voici la suite.',
-      article: d.article, steps: d.article?.stepsList || [], questions: d.questions || [],
-      confidence: d.session?.confidence, classification: d.session?.classification,
-    }),
+    onSuccess: (d: any) => { push(normalizeDiagnosis(d, 'Merci pour la précision. Voici la suite.')); refreshHistory(); },
     onError: (e: any) => push({ from: 'ai', text: `Réponse non enregistrée (${e.message}). Continuez les étapes ou transférez à un technicien.` }),
   });
   const resolve = useMutation({
     mutationFn: () => (sessionId ? api.aiAnswer(sessionId, 'Problème résolu grâce au guide', true) : Promise.resolve(null)),
-    onSuccess: () => { setEnded('resolved'); push({ from: 'ai', text: 'Parfait, problème résolu sans ticket 🎉 Si ça réapparaît, revenez me voir.' }); },
+    onSuccess: () => { setEnded('resolved'); push({ from: 'ai', text: 'Parfait, problème résolu sans ticket 🎉 Si ça réapparaît, revenez me voir.' }); refreshHistory(); },
     onError: () => { setEnded('resolved'); push({ from: 'ai', text: 'Parfait, problème résolu 🎉' }); },
+  });
+  // « Ça a marché » / « Ça n'a pas marché » sur la solution en cours.
+  const solutionResult = useMutation({
+    mutationFn: async (result: 'RESOLVED' | 'FAILED') => {
+      if (!sessionId) throw new Error('Commencez d’abord le diagnostic.');
+      try {
+        return { result, data: await api.aiSolutionResult(sessionId, result) };
+      } catch (e: any) {
+        // Ancien backend sans l'endpoint : repli honnête, sans inventer de suite.
+        if (result === 'RESOLVED') {
+          await api.aiAnswer(sessionId, 'Problème résolu grâce au guide', true).catch(() => null);
+          return { result, data: null };
+        }
+        throw e;
+      }
+    },
+    onSuccess: ({ result, data }: any) => {
+      refreshHistory();
+      if (result === 'RESOLVED') {
+        setEnded('resolved');
+        push({ from: 'ai', text: data?.message || 'Parfait, problème résolu sans ticket 🎉 Si ça réapparaît, revenez me voir.' });
+        return;
+      }
+      const msg = normalizeDiagnosis(data || {}, 'Cette solution n’a pas suffi, on essaie la suivante.');
+      if (data?.exhausted || (!data?.article && !(data?.solutions || []).length)) {
+        setExhausted(true);
+        push({
+          ...msg,
+          exhausted: true,
+          text: data?.message || 'On a essayé toutes les solutions validées pour ce problème. Le mieux maintenant : transférer à un technicien avec tout le diagnostic, gratuitement.',
+        });
+      } else {
+        push(msg);
+      }
+    },
+    onError: (e: any) => push({ from: 'ai', text: `Je n’ai pas pu enregistrer le résultat (${e.message}). Vous pouvez transférer à un technicien avec tout le contexte.` }),
   });
   const escalate = useMutation({
     mutationFn: async () => {
@@ -692,7 +1185,7 @@ export function AiScreen({ nav }: { nav: Nav }) {
       return ticket;
     },
     onSuccess: (ticket: any) => {
-      setEnded('escalated'); invalidate(qc, ['tickets', 'notifications']);
+      setEnded('escalated'); invalidate(qc, ['tickets', 'notifications']); refreshHistory();
       push({ from: 'ai', text: 'C’est transféré à un technicien avec tout le contexte du diagnostic. Vous suivez l’avancement dans votre ticket.' });
       if (ticket?.id) nav.go('ticket', { id: ticket.id });
     },
@@ -721,8 +1214,27 @@ export function AiScreen({ nav }: { nav: Nav }) {
     rec.start();
     setVoiceNote('🎙️ Écoute en cours… parlez maintenant.');
   };
-  const busy = start.isPending || answer.isPending;
-  const lastAi = [...msgs].reverse().find((m) => m.from === 'ai');
+  const busy = start.isPending || answer.isPending || solutionResult.isPending;
+
+  const renderSteps = (steps: any[], msgIndex: number, scope: string) => (
+    <View style={{ marginTop: 12, gap: 8 }}>
+      {steps.map((s: any, si: number) => {
+        const key = `${msgIndex}-${scope}-${si}`;
+        const done = !!doneSteps[key];
+        const label = typeof s === 'string' ? s : s?.text || JSON.stringify(s);
+        return (
+          <View key={key} style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderLeftWidth: 4, borderLeftColor: colors.teal, borderRadius: 16, padding: 16 }}>
+            <Text style={{ fontWeight: '800', color: colors.navy, fontSize: 15, marginBottom: 6 }}>Étape {si + 1}</Text>
+            <Text style={{ color: colors.text, lineHeight: 21, textDecorationLine: done ? 'line-through' : 'none' }}>{label}</Text>
+            <Pressable onPress={() => setDoneSteps({ ...doneSteps, [key]: !done })}
+              style={{ alignSelf: 'flex-start', marginTop: 12, backgroundColor: done ? colors.navy : colors.teal, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 9 }}>
+              <Text style={{ color: '#fff', fontWeight: '800' }}>{done ? 'Fait ✓' : 'Fait'}</Text>
+            </Pressable>
+          </View>
+        );
+      })}
+    </View>
+  );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -730,76 +1242,224 @@ export function AiScreen({ nav }: { nav: Nav }) {
         contentContainerStyle={{ padding: 20, width: '100%', maxWidth: 860, alignSelf: 'center' }}>
         <Text style={styles.h1}>Assistant IA</Text>
         <Text style={styles.subtitle}>Diagnostic guidé · réponses issues de la base de connaissances validée</Text>
-        <View style={{ gap: 12 }}>
-          {msgs.map((m, i) => m.from === 'user' ? (
-            <View key={i} style={{ alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: colors.navy, borderRadius: 20, borderBottomRightRadius: 6, padding: 16 }}>
-              <Text style={{ color: '#fff', lineHeight: 20 }}>{m.text}</Text>
-            </View>
-          ) : (
-            <View key={i} style={{ alignSelf: 'flex-start', maxWidth: '92%', backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 20, padding: 18, width: m.steps?.length ? '92%' : undefined }}>
-              <Text style={{ color: colors.teal, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginBottom: 8 }}>
-                {m.article ? `IA · SOURCE : ${String(m.article.title || 'BASE VALIDÉE').toUpperCase()}` : 'IA'}
-              </Text>
-              <Text style={{ color: colors.text, lineHeight: 21, fontSize: 15 }}>{m.text}</Text>
-              {m.confidence != null ? (
-                <Text style={{ color: colors.muted, fontSize: 13, marginTop: 8 }}>
-                  {Number(m.confidence) >= 0.7 ? 'Confiance élevée' : Number(m.confidence) >= 0.4 ? 'Confiance moyenne' : 'Confiance faible'}
-                  {m.article ? ' · solution validée par les techniciens' : ' · suggestion IA à vérifier'}
-                  {' '}({Math.round(Number(m.confidence) * (Number(m.confidence) <= 1 ? 100 : 1))} %)
+
+        <View style={{ flexDirection: 'row', marginBottom: 14 }}>
+          <Chip label={showHistory ? 'Masquer l’historique de mes diagnostics' : 'Historique de mes diagnostics'}
+            icon="clock" active={showHistory} onPress={() => setShowHistory(!showHistory)} />
+        </View>
+        {showHistory && (
+          <Card style={{ marginBottom: 16 }}>
+            <Text style={[styles.h2, { marginBottom: 10 }]}>Mes diagnostics passés</Text>
+            {historyQ.isLoading ? <Loading />
+              : historyQ.isError ? <ErrorBox error={historyQ.error} retry={() => historyQ.refetch()} />
+              : history.length === 0 ? (
+                <Text style={[styles.muted, { lineHeight: 20 }]}>
+                  Aucun diagnostic pour le moment. Décrivez un problème ci-dessous : il apparaîtra ici avec sa source et son résultat.
                 </Text>
-              ) : null}
-              {m.classification ? <Text style={{ color: colors.muted, fontSize: 12, marginTop: 4 }}>Classification : {String(m.classification)}</Text> : null}
-              {m.ocr?.status === 'OK' ? (
-                <View style={{ marginTop: 12, backgroundColor: colors.tealSoft, borderRadius: 14, padding: 12 }}>
-                  <Text style={{ color: colors.teal, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>
-                    TEXTE LU DANS VOTRE CAPTURE · CONFIANCE {m.ocr.confidence} %
-                  </Text>
-                  <Text style={{ color: colors.text, marginTop: 6, lineHeight: 20 }}>{m.ocr.text}</Text>
-                </View>
-              ) : m.ocr ? (
-                <Text style={{ color: colors.orange, marginTop: 10, lineHeight: 20 }}>{m.ocr.message}</Text>
-              ) : null}
-              {m.article ? (
-                <Pressable onPress={() => nav.go('article', { article: m.article })} style={{ marginTop: 12, backgroundColor: colors.greenSoft, borderRadius: 14, padding: 12 }}>
-                  <Text style={{ color: colors.green, fontWeight: '800', fontSize: 13 }}>✓ Solution validée par un technicien</Text>
-                  <Text style={{ color: colors.text, marginTop: 2 }}>Source : {m.article.title}</Text>
-                </Pressable>
-              ) : m.classification ? (
-                <Text style={[styles.muted, { fontSize: 12, marginTop: 8 }]}>Suggestion IA non validée : vérifiez avant d’appliquer, ou transférez à un technicien.</Text>
-              ) : null}
-              {(m.steps || []).length > 0 && (
-                <View style={{ marginTop: 12, gap: 8 }}>
-                  {m.steps!.map((s: string, si: number) => {
-                    const key = `${i}-${si}`;
-                    const done = !!doneSteps[key];
-                    const label = typeof s === 'string' ? s : (s as any).text || JSON.stringify(s);
-                    return (
-                      <View key={key} style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderLeftWidth: 4, borderLeftColor: colors.teal, borderRadius: 16, padding: 16 }}>
-                        <Text style={{ fontWeight: '800', color: colors.navy, fontSize: 15, marginBottom: 6 }}>Étape {si + 1}</Text>
-                        <Text style={{ color: colors.text, lineHeight: 21, textDecorationLine: done ? 'line-through' : 'none' }}>{label}</Text>
-                        <Pressable onPress={() => setDoneSteps({ ...doneSteps, [key]: !done })}
-                          style={{ alignSelf: 'flex-start', marginTop: 12, backgroundColor: done ? colors.navy : colors.teal, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 9 }}>
-                          <Text style={{ color: '#fff', fontWeight: '800' }}>{done ? 'Fait ✓' : 'Fait'}</Text>
-                        </Pressable>
-                      </View>
-                    );
-                  })}
-                </View>
-              )}
-              {(m.questions || []).length > 0 && i === msgs.length - 1 && !ended && (
-                <View style={{ marginTop: 12, gap: 8 }}>
-                  {m.questions!.map((qq: string, qi: number) => (
-                    <View key={qi}>
-                      <Text style={{ color: colors.text, fontWeight: '600', marginBottom: 6 }}>{typeof qq === 'string' ? qq : (qq as any).text}</Text>
-                      <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-                        {['Oui', 'Non', 'Je ne sais pas'].map((a) => <Chip key={a} label={a} onPress={() => send(`${typeof qq === 'string' ? qq : ''} → ${a}`)} />)}
-                      </View>
+              ) : history.map((h: any, i: number) => {
+                const meta = diagnosisStatusMeta(h.status);
+                const conf = pctOf(h.confidence);
+                const sourceTitle = h.article?.title || h.source?.title || h.sources?.[0]?.title;
+                const tried = h.triedCount ?? h.triedSolutionsCount ?? h.attempts;
+                return (
+                  <View key={h.id || i} style={{ paddingVertical: 10, borderBottomWidth: i < history.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                      <Text style={{ flex: 1, color: colors.text, fontWeight: '700', lineHeight: 20 }}>
+                        {h.problem || h.title || h.description || 'Problème non précisé'}
+                      </Text>
+                      <Badge label={meta.label} color={meta.color} bg={meta.bg} />
                     </View>
-                  ))}
+                    <Text style={[styles.muted, { fontSize: 13, marginTop: 4, lineHeight: 19 }]}>
+                      {fmtDate(h.createdAt)}
+                      {h.classification ? ` · Classification : ${h.classification}` : ''}
+                      {conf != null ? ` · Confiance : ${conf} %` : ''}
+                      {tried != null ? ` · Solutions essayées : ${tried}` : ''}
+                    </Text>
+                    {sourceTitle ? (
+                      <Text style={[styles.muted, { fontSize: 13, marginTop: 2 }]}>Source validée : {sourceTitle}</Text>
+                    ) : null}
+                    {h.ticket?.id || h.ticketId ? (
+                      <Pressable onPress={() => nav.go('ticket', { id: h.ticket?.id || h.ticketId })} style={{ marginTop: 4 }}>
+                        <Text style={{ color: colors.accent, fontWeight: '700', fontSize: 13 }}>
+                          Ticket lié{h.ticket?.code ? ` : ${h.ticket.code}` : ''} →
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+                );
+              })}
+          </Card>
+        )}
+
+        <View style={{ gap: 12 }}>
+          {msgs.map((m, i) => {
+            if (m.from === 'user') {
+              return (
+                <View key={i} style={{ alignSelf: 'flex-end', maxWidth: '85%', backgroundColor: colors.navy, borderRadius: 20, borderBottomRightRadius: 6, padding: 16 }}>
+                  <Text style={{ color: '#fff', lineHeight: 20 }}>{m.text}</Text>
                 </View>
-              )}
-            </View>
-          ))}
+              );
+            }
+            const isLast = i === msgs.length - 1;
+            const conf = pctOf(m.confidence);
+            const isSuggestion = !!(m.article || m.solutions?.length || m.classification || conf != null || m.exhausted);
+            const hasSolutions = (m.solutions || []).length > 0;
+            const currentSteps = hasSolutions
+              ? (m.solutions![m.currentSolutionIndex ?? 0]?.stepsList || [])
+              : (m.steps || []);
+            const showResultButtons = isLast && !!sessionId && !ended && !m.exhausted && currentSteps.length > 0;
+            return (
+              <View key={i} style={{ alignSelf: 'flex-start', maxWidth: '92%', backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 20, padding: 18, width: currentSteps.length || hasSolutions ? '92%' : undefined }}>
+                <Text style={{ color: colors.teal, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginBottom: 8 }}>
+                  {m.article ? `IA · SOURCE : ${String(m.article.title || 'BASE VALIDÉE').toUpperCase()}` : 'IA'}
+                </Text>
+                <Text style={{ color: colors.text, lineHeight: 21, fontSize: 15 }}>{m.text}</Text>
+
+                {conf != null || m.confidenceExplanation ? (
+                  <View style={{ marginTop: 10, backgroundColor: colors.tealSoft, borderRadius: 14, padding: 12 }}>
+                    {conf != null ? (
+                      <Text style={{ color: colors.navy, fontWeight: '800' }}>
+                        Confiance du diagnostic : {conf} %
+                        {conf >= 70 ? ' (élevée)' : conf >= 40 ? ' (moyenne)' : ' (faible)'}
+                      </Text>
+                    ) : null}
+                    <Text style={{ color: colors.text, marginTop: conf != null ? 4 : 0, lineHeight: 20 }}>
+                      {m.confidenceExplanation || ((m.sources || []).length > 0
+                        ? 'Estimation basée sur la correspondance entre votre description et les articles validés ci-dessous — ce n’est pas une certitude.'
+                        : 'Estimation basée sur les informations fournies, sans article validé correspondant pour le moment — à vérifier avec un technicien.')}
+                    </Text>
+                  </View>
+                ) : null}
+                {m.classification ? <Text style={{ color: colors.muted, fontSize: 12, marginTop: 8 }}>Classification : {String(m.classification)}</Text> : null}
+
+                {isSuggestion && (
+                  (m.sources || []).length > 0 ? (
+                    <View style={{ marginTop: 12 }}>
+                      <Text style={{ color: colors.green, fontWeight: '800', fontSize: 13 }}>✓ Sources validées par les techniciens</Text>
+                      {(m.sources || []).map((s, si) => (
+                        <Text key={s.id || si} style={{ color: colors.text, marginTop: 3, lineHeight: 20 }}>• {s.title}</Text>
+                      ))}
+                    </View>
+                  ) : (
+                    <Text style={[styles.muted, { fontSize: 12, marginTop: 10, lineHeight: 18 }]}>
+                      Aucune source validée pour cette suggestion : vérifiez avant d’appliquer, ou transférez à un technicien.
+                    </Text>
+                  )
+                )}
+
+                {m.ocr?.status === 'OK' ? (
+                  <View style={{ marginTop: 12, backgroundColor: colors.tealSoft, borderRadius: 14, padding: 12 }}>
+                    <Text style={{ color: colors.teal, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>
+                      TEXTE LU DANS VOTRE CAPTURE · CONFIANCE {m.ocr.confidence} %
+                    </Text>
+                    <Text style={{ color: colors.text, marginTop: 6, lineHeight: 20 }}>{m.ocr.text}</Text>
+                  </View>
+                ) : m.ocr ? (
+                  <Text style={{ color: colors.orange, marginTop: 10, lineHeight: 20 }}>{m.ocr.message}</Text>
+                ) : null}
+
+                {m.article ? (
+                  <Pressable onPress={() => nav.go('article', { article: m.article })} style={{ marginTop: 12, backgroundColor: colors.greenSoft, borderRadius: 14, padding: 12 }}>
+                    <Text style={{ color: colors.green, fontWeight: '800', fontSize: 13 }}>✓ Solution validée par un technicien</Text>
+                    <Text style={{ color: colors.text, marginTop: 2 }}>Source : {m.article.title}</Text>
+                  </Pressable>
+                ) : null}
+
+                {hasSolutions && (
+                  <View style={{ marginTop: 14 }}>
+                    <Text style={{ fontWeight: '800', color: colors.navy, fontSize: 15, marginBottom: 8 }}>
+                      Solutions proposées, par ordre de pertinence
+                    </Text>
+                    <View style={{ gap: 8 }}>
+                      {m.solutions!.map((s: any, si: number) => {
+                        const isCurrent = si === (m.currentSolutionIndex ?? 0) && !m.exhausted;
+                        const prob = pctOf(s.successProbability);
+                        const steps: any[] = s.stepsList || [];
+                        return (
+                          <View key={s.articleId || s.slug || si}
+                            style={{
+                              borderWidth: isCurrent ? 2 : 1,
+                              borderColor: isCurrent ? colors.teal : colors.border,
+                              backgroundColor: isCurrent ? colors.tealSoft : '#fff',
+                              borderRadius: 16, padding: 14,
+                            }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+                              <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: isCurrent ? colors.teal : colors.slateSoft, alignItems: 'center', justifyContent: 'center' }}>
+                                <Text style={{ color: isCurrent ? '#fff' : colors.muted, fontWeight: '800', fontSize: 13 }}>{s.rank ?? si + 1}</Text>
+                              </View>
+                              <Text style={{ flex: 1, fontWeight: '700', color: colors.navy, lineHeight: 20 }}>
+                                {s.title || s.source?.title || 'Solution validée'}
+                              </Text>
+                              {isCurrent ? <Badge label="EN COURS" color="#fff" bg={colors.teal} /> : null}
+                            </View>
+                            {prob != null ? (
+                              <Text style={{ color: colors.text, marginTop: 8, lineHeight: 20 }}>
+                                Réussite estimée : <Text style={{ fontWeight: '800' }}>{prob} %</Text> (estimation, pas une garantie)
+                                {s.probabilityBasis ? `\nBase de l’estimation : ${s.probabilityBasis}` : ''}
+                              </Text>
+                            ) : s.probabilityBasis ? (
+                              <Text style={[styles.muted, { marginTop: 8, lineHeight: 20 }]}>Base de l’estimation : {s.probabilityBasis}</Text>
+                            ) : null}
+                            {(s.matchedKeywords || []).length > 0 ? (
+                              <Text style={[styles.muted, { fontSize: 12, marginTop: 4 }]}>
+                                Mots-clés correspondants : {(s.matchedKeywords || []).join(', ')}
+                              </Text>
+                            ) : null}
+                            {(s.source?.title || s.title) ? (
+                              <Text style={[styles.muted, { fontSize: 13, marginTop: 4 }]}>
+                                Source : {s.source?.title || s.title}
+                              </Text>
+                            ) : null}
+                            {isCurrent && steps.length > 0 ? renderSteps(steps, i, `sol-${si}`) : null}
+                          </View>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
+                {!hasSolutions && currentSteps.length > 0 ? renderSteps(currentSteps, i, 'steps') : null}
+
+                {showResultButtons && (
+                  <View style={{ marginTop: 14 }}>
+                    <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 8 }}>
+                      Après ces étapes, est-ce que ça a marché ?
+                    </Text>
+                    <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
+                      <Btn label="Ça a marché" variant="success" icon="check-circle" loading={solutionResult.isPending}
+                        onPress={() => solutionResult.mutate('RESOLVED')} style={{ flex: 1, minWidth: 160 }} />
+                      <Btn label="Ça n’a pas marché" variant="ghost" icon="x" loading={solutionResult.isPending}
+                        onPress={() => solutionResult.mutate('FAILED')} style={{ flex: 1, minWidth: 180 }} />
+                    </View>
+                    <Text style={[styles.muted, { fontSize: 12, marginTop: 6 }]}>
+                      Si ça n’a pas marché, je vous propose la solution suivante sans répéter celle-ci.
+                    </Text>
+                  </View>
+                )}
+
+                {m.exhausted && isLast && !ended && (
+                  <View style={{ marginTop: 14, backgroundColor: colors.orangeSoft, borderRadius: 14, padding: 14 }}>
+                    <Text style={{ color: colors.orange, fontWeight: '800', marginBottom: 6 }}>Solutions validées épuisées</Text>
+                    <Text style={{ color: colors.text, lineHeight: 20, marginBottom: 12 }}>
+                      Un technicien peut prendre le relais gratuitement, avec tout ce qui a déjà été essayé.
+                    </Text>
+                    <Btn label="Transférer à un technicien" icon="users" loading={escalate.isPending} onPress={() => escalate.mutate()} />
+                  </View>
+                )}
+
+                {m.nextQuestion && isLast && !ended && !m.exhausted && (
+                  <View style={{ marginTop: 14 }}>
+                    <Text style={{ color: colors.text, fontWeight: '700', marginBottom: 8, lineHeight: 20 }}>{m.nextQuestion.text}</Text>
+                    <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+                      {(m.nextQuestion.options.length > 0 ? m.nextQuestion.options : ['Oui', 'Non', 'Je ne sais pas'])
+                        .map((a) => (
+                          <Chip key={a} label={a} onPress={() => send(`${m.nextQuestion!.text} → ${a}`)} />
+                        ))}
+                    </View>
+                  </View>
+                )}
+              </View>
+            );
+          })}
           {busy && <Text style={styles.muted}>L’assistant analyse…</Text>}
         </View>
 
@@ -807,7 +1467,9 @@ export function AiScreen({ nav }: { nav: Nav }) {
           <View style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 20, padding: 18, marginTop: 16, maxWidth: '92%' }}>
             <Text style={{ color: colors.teal, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginBottom: 8 }}>IA</Text>
             <Text style={{ color: colors.text, lineHeight: 21, fontSize: 15 }}>
-              Si le problème persiste, je crée le ticket avec tout le diagnostic et je le transfère à un technicien — vous n’aurez rien à réexpliquer.
+              {exhausted
+                ? 'Toutes les solutions validées ont été essayées. Je crée le ticket avec tout le diagnostic et je le transfère à un technicien — vous n’aurez rien à réexpliquer.'
+                : 'Si le problème persiste, je crée le ticket avec tout le diagnostic et je le transfère à un technicien — vous n’aurez rien à réexpliquer.'}
             </Text>
           </View>
         )}
@@ -1080,35 +1742,298 @@ const OS_STATUS = [
   { key: 'OUTDATED', label: 'Pas à jour' },
   { key: 'UNKNOWN', label: 'Je ne sais pas' },
 ];
+const OS_STATUS_LABEL: Record<string, string> = {
+  UP_TO_DATE: 'À jour',
+  UPDATE_AVAILABLE: 'Mise à jour disponible',
+  OUTDATED: 'Pas à jour',
+  UNKNOWN: 'Non disponible',
+};
 function scoreColor(score: number) {
   return score >= 85 ? colors.green : score >= 70 ? colors.teal : score >= 50 ? colors.orange : colors.red;
 }
+
+type MetricSourceKind = 'DETECTED' | 'MANUAL' | 'UNAVAILABLE' | 'MIXED' | 'UNKNOWN';
+interface MetricCardData {
+  key: string;
+  label: string;
+  icon: string;
+  /** null = aucune valeur réelle connue : on affiche « Non disponible », jamais un exemple. */
+  valueText: string | null;
+  detail?: string;
+  statusText?: string;
+  source: MetricSourceKind;
+  sourceLabel?: string;
+}
+function normalizeMetricSource(v: any): MetricSourceKind | null {
+  const s = String(v || '').toUpperCase();
+  if (!s) return null;
+  if (s.includes('UNAVAILABLE') || s.includes('INDISPONIBLE') || s.includes('NON_DISPONIBLE')) return 'UNAVAILABLE';
+  if (s.includes('MIXED') || s.includes('MIXTE')) return 'MIXED';
+  if (s.includes('DETECT')) return 'DETECTED';
+  if (s.includes('MANUAL') || s.includes('MANUEL')) return 'MANUAL';
+  return null;
+}
+function metricSourceMeta(source: MetricSourceKind, sourceLabel?: string) {
+  const base =
+    source === 'DETECTED' ? { label: 'Détecté', color: colors.teal, bg: colors.tealSoft }
+    : source === 'MANUAL' ? { label: 'Manuel', color: colors.blue, bg: colors.blueSoft }
+    : source === 'MIXED' ? { label: 'Détecté + manuel', color: colors.teal, bg: colors.tealSoft }
+    : source === 'UNAVAILABLE' ? { label: 'Non disponible', color: colors.muted, bg: colors.slateSoft }
+    : { label: 'Source non précisée', color: colors.muted, bg: colors.slateSoft };
+  const extra = sourceLabel && sourceLabel.trim() && !base.label.toLowerCase().includes(sourceLabel.trim().toLowerCase())
+    && !sourceLabel.trim().toLowerCase().includes(base.label.toLowerCase())
+    ? ` · ${sourceLabel.trim()}` : '';
+  return { ...base, label: `${base.label}${extra}` };
+}
+function healthNum(v: any): number | null {
+  if (v == null || v === '') return null;
+  const n = Number(String(v).replace(',', '.'));
+  return Number.isFinite(n) ? n : null;
+}
+function fmtHealthNum(n: number): string {
+  return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10).replace('.', ',');
+}
+function metricStatusText(status: any, valueText: string | null): string | undefined {
+  const s = String(status || '').trim();
+  if (!s || s.toUpperCase() === 'UNKNOWN') return undefined;
+  const mapped: Record<string, string> = {
+    GOOD: 'Bon état', OK: 'Bon état', NORMAL: 'Normal', HEALTHY: 'Bon état',
+    WARNING: 'À surveiller', WARN: 'À surveiller', ATTENTION: 'À surveiller',
+    CRITICAL: 'Critique', BAD: 'Critique', DANGER: 'Critique',
+  };
+  const text = mapped[s.toUpperCase()] || s;
+  return valueText && text.toLowerCase() === valueText.toLowerCase() ? undefined : text;
+}
+
+/**
+ * Cartes du tableau de bord : d'abord latest.metrics (nouveau contrat),
+ * sinon calcul depuis les champs réels du snapshot (ancien contrat).
+ * Une mesure absente donne « Non disponible » — aucun chiffre d'exemple.
+ */
+function buildMetricCards(latest: any): MetricCardData[] {
+  const snap = latest || {};
+  const metricSources: Record<string, any> = snap.metricSources || {};
+  const sourceFrom = (aliases: string[], hasKnownValue: boolean): MetricSourceKind => {
+    for (const a of aliases) {
+      const found = normalizeMetricSource(metricSources[a]);
+      if (found) return hasKnownValue ? found : 'UNAVAILABLE';
+    }
+    if (!hasKnownValue) return 'UNAVAILABLE';
+    return normalizeMetricSource(snap.source) || 'UNKNOWN';
+  };
+
+  const cpu = healthNum(snap.cpuUsagePercent ?? snap.cpuUsage ?? snap.cpuPercent);
+  const ramTotal = healthNum(snap.ramTotalGb);
+  const ramUsed = healthNum(snap.ramUsedGb);
+  const storageTotal = healthNum(snap.storageTotalGb);
+  const storageFree = healthNum(snap.storageFreeGb);
+  const batteryHealth = healthNum(snap.batteryHealthPercent);
+  const batteryCycles = healthNum(snap.batteryCycles);
+  const temperature = healthNum(snap.temperatureC ?? snap.temperature);
+  const osStatus = String(snap.osUpdateStatus || '').toUpperCase();
+  const osKnown = !!osStatus && osStatus !== 'UNKNOWN';
+
+  const fallback: MetricCardData[] = [
+    {
+      key: 'cpu', label: 'Utilisation CPU', icon: 'cpu',
+      valueText: cpu != null ? `${fmtHealthNum(cpu)} %` : null,
+      source: sourceFrom(['cpu', 'cpuUsagePercent', 'cpuUsage'], cpu != null),
+    },
+    {
+      key: 'ram', label: 'Utilisation RAM', icon: 'layers',
+      valueText: ramUsed != null && ramTotal != null && ramTotal > 0
+        ? `${Math.round((ramUsed / ramTotal) * 100)} %` : null,
+      detail: ramUsed != null && ramTotal != null
+        ? `${fmtHealthNum(ramUsed)} / ${fmtHealthNum(ramTotal)} Go utilisés`
+        : ramTotal != null ? `RAM totale déclarée : ${fmtHealthNum(ramTotal)} Go (utilisation inconnue)`
+        : ramUsed != null ? `RAM utilisée déclarée : ${fmtHealthNum(ramUsed)} Go (totale inconnue)` : undefined,
+      source: sourceFrom(['ram', 'ramUsage', 'ramUsedGb', 'ramTotalGb'], ramUsed != null || ramTotal != null),
+    },
+    {
+      key: 'disk', label: 'Utilisation du disque', icon: 'monitor',
+      valueText: storageTotal != null && storageFree != null && storageTotal > 0 && storageFree <= storageTotal
+        ? `${Math.round(((storageTotal - storageFree) / storageTotal) * 100)} %` : null,
+      detail: storageTotal != null && storageFree != null
+        ? storageFree <= storageTotal
+          ? `${fmtHealthNum(storageFree)} Go libres sur ${fmtHealthNum(storageTotal)} Go`
+          : 'Valeurs de stockage incohérentes (libre supérieur au total)'
+        : storageTotal != null ? `Stockage total déclaré : ${fmtHealthNum(storageTotal)} Go (libre inconnu)`
+        : storageFree != null ? `Stockage libre déclaré : ${fmtHealthNum(storageFree)} Go (total inconnu)` : undefined,
+      source: sourceFrom(['disk', 'storage', 'diskUsage', 'storageUsage', 'storageTotalGb', 'storageFreeGb'],
+        storageTotal != null || storageFree != null),
+    },
+    {
+      key: 'battery', label: 'Santé de la batterie', icon: 'battery',
+      valueText: batteryHealth != null ? `${fmtHealthNum(batteryHealth)} %` : null,
+      detail: [
+        batteryHealth != null ? 'de la capacité d’origine' : null,
+        batteryCycles != null ? `${fmtHealthNum(batteryCycles)} cycles` : null,
+        snap.batteryStatus ? String(snap.batteryStatus) : null,
+      ].filter(Boolean).join(' · ') || undefined,
+      source: sourceFrom(['battery', 'batteryHealth', 'batteryHealthPercent', 'batteryCycles'],
+        batteryHealth != null || batteryCycles != null || !!snap.batteryStatus),
+    },
+    {
+      key: 'temperature', label: 'Température', icon: 'thermometer',
+      valueText: temperature != null ? `${fmtHealthNum(temperature)} °C` : null,
+      source: sourceFrom(['temperature', 'temperatureC', 'temp'], temperature != null),
+    },
+    {
+      key: 'windowsUpdate', label: 'Windows Update', icon: 'refresh',
+      valueText: osKnown ? (OS_STATUS_LABEL[osStatus] || String(snap.osUpdateStatus)) : null,
+      source: sourceFrom(['windowsUpdate', 'osUpdate', 'osUpdateStatus', 'windows'], osKnown),
+    },
+  ];
+
+  const metrics: any[] = Array.isArray(snap.metrics) ? snap.metrics.filter(Boolean) : [];
+  if (metrics.length === 0) return fallback;
+
+  const matchers: Array<{ key: string; test: RegExp }> = [
+    { key: 'windowsUpdate', test: /windows|osupdate|miseajour|update/ },
+    { key: 'cpu', test: /cpu|processeur/ },
+    { key: 'ram', test: /ram|memoire|memory/ },
+    { key: 'disk', test: /disk|disque|storage|stockage/ },
+    { key: 'battery', test: /batter/ },
+    { key: 'temperature', test: /temp/ },
+  ];
+  const used = new Set<number>();
+  const cardFromMetric = (m: any, base: MetricCardData): MetricCardData => {
+    const raw = m.value;
+    let valueText: string | null = null;
+    if (raw != null && raw !== '' && String(raw).toUpperCase() !== 'UNKNOWN') {
+      const asNum = typeof raw === 'number' ? raw : healthNum(raw);
+      if (asNum != null && (typeof raw === 'number' || /^-?[\d.,]+$/.test(String(raw).trim()))) {
+        valueText = `${fmtHealthNum(asNum)}${m.unit ? ` ${m.unit}` : ''}`;
+      } else {
+        valueText = OS_STATUS_LABEL[String(raw).toUpperCase()] || String(raw);
+        if (m.unit && !valueText.includes(String(m.unit))) valueText = `${valueText} ${m.unit}`;
+      }
+    }
+    const source = valueText == null
+      ? 'UNAVAILABLE' as MetricSourceKind
+      : normalizeMetricSource(m.source) || base.source;
+    return {
+      ...base,
+      valueText,
+      detail: m.detail || m.description || (valueText == null ? base.detail : undefined),
+      statusText: metricStatusText(m.status, valueText),
+      source,
+      sourceLabel: m.sourceLabel,
+    };
+  };
+
+  const cards = fallback.map((base) => {
+    const matcher = matchers.find((x) => x.key === base.key)!;
+    const idx = metrics.findIndex((m, i) => {
+      if (used.has(i)) return false;
+      const hay = `${m.key || ''} ${m.label || ''}`.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z]/g, '');
+      return matcher.test.test(hay);
+    });
+    if (idx < 0) return base;
+    used.add(idx);
+    return cardFromMetric(metrics[idx], base);
+  });
+  // Métriques supplémentaires du backend : affichées telles quelles, après les 6 principales.
+  metrics.forEach((m, i) => {
+    if (used.has(i)) return;
+    cards.push(cardFromMetric(m, {
+      key: String(m.key || `extra-${i}`),
+      label: String(m.label || m.key || 'Mesure'),
+      icon: 'activity',
+      valueText: null,
+      source: 'UNAVAILABLE',
+    }));
+  });
+  return cards;
+}
+
+const EMPTY_HEALTH_FORM = {
+  cpuUsagePercent: '', storageTotalGb: '', storageFreeGb: '', ramTotalGb: '', ramUsedGb: '',
+  batteryHealthPercent: '', batteryCycles: '', temperatureC: '', osUpdateStatus: 'UNKNOWN',
+};
+
 function HealthSection({ device }: { device: any }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['health', device.id], queryFn: () => api.deviceHealth(device.id) });
   const [open, setOpen] = useState(false);
   const [consent, setConsent] = useState(false);
   const [detectedNote, setDetectedNote] = useState('');
-  const [form, setForm] = useState<any>({
-    storageTotalGb: '', storageFreeGb: '', ramTotalGb: '', ramUsedGb: '',
-    batteryHealthPercent: '', batteryCycles: '', temperatureC: '', osUpdateStatus: 'UNKNOWN', source: 'MANUAL',
-  });
+  const [detectedFields, setDetectedFields] = useState<string[]>([]);
+  const [formError, setFormError] = useState('');
+  const [form, setForm] = useState<any>({ ...EMPTY_HEALTH_FORM });
+
+  // Modifier à la main une valeur détectée la fait repasser en « manuel ».
+  const setField = (key: string, value: string) => {
+    setForm({ ...form, [key]: value });
+    if (detectedFields.includes(key)) setDetectedFields(detectedFields.filter((k) => k !== key));
+    if (key === 'cpuUsagePercent') setFormError('');
+  };
+  const isEntered = (key: string) => String(form[key] ?? '').trim() !== '';
+  const isManual = (key: string) => isEntered(key) && !detectedFields.includes(key);
+  const isDetected = (key: string) => isEntered(key) && detectedFields.includes(key);
+
   const save = useMutation({
     mutationFn: () => {
       const num = (v: string) => (v === '' || v == null ? undefined : Number(String(v).replace(',', '.')));
+      // Provenance par mesure : détecté uniquement pour le stockage / la RAM
+      // réellement lus dans le navigateur et non modifiés ; manuel pour le
+      // reste saisi ; non disponible pour ce qui est absent.
+      const cpuSource = isEntered('cpuUsagePercent') ? 'MANUAL' : 'UNAVAILABLE';
+      const ramSource = isManual('ramUsedGb') || isManual('ramTotalGb') ? 'MANUAL'
+        : isDetected('ramTotalGb') ? 'DETECTED' : 'UNAVAILABLE';
+      const diskSource = isManual('storageTotalGb') || isManual('storageFreeGb') ? 'MANUAL'
+        : isDetected('storageTotalGb') || isDetected('storageFreeGb') ? 'DETECTED' : 'UNAVAILABLE';
+      const batterySource = isEntered('batteryHealthPercent') || isEntered('batteryCycles') ? 'MANUAL' : 'UNAVAILABLE';
+      const temperatureSource = isEntered('temperatureC') ? 'MANUAL' : 'UNAVAILABLE';
+      const windowsSource = form.osUpdateStatus && form.osUpdateStatus !== 'UNKNOWN' ? 'MANUAL' : 'UNAVAILABLE';
+      const canonical = {
+        cpu: cpuSource, ram: ramSource, disk: diskSource,
+        battery: batterySource, temperature: temperatureSource, windowsUpdate: windowsSource,
+      };
+      const metricSources = {
+        ...canonical,
+        cpuUsagePercent: cpuSource, ramUsage: ramSource,
+        storage: diskSource, diskUsage: diskSource, storageUsage: diskSource,
+        batteryHealth: batterySource, temperatureC: temperatureSource,
+        osUpdate: windowsSource, osUpdateStatus: windowsSource,
+      };
+      const kinds = Object.values(canonical);
+      const source = kinds.includes('DETECTED') && kinds.includes('MANUAL') ? 'MIXED'
+        : kinds.includes('DETECTED') ? 'DETECTED' : 'MANUAL';
       return api.createHealthSnapshot(device.id, {
-        consent: true, source: form.source, osUpdateStatus: form.osUpdateStatus,
+        consent: true, source, osUpdateStatus: form.osUpdateStatus,
+        cpuUsagePercent: num(form.cpuUsagePercent),
         storageTotalGb: num(form.storageTotalGb), storageFreeGb: num(form.storageFreeGb),
         ramTotalGb: num(form.ramTotalGb), ramUsedGb: num(form.ramUsedGb),
         batteryHealthPercent: num(form.batteryHealthPercent), batteryCycles: num(form.batteryCycles),
         temperatureC: num(form.temperatureC),
+        metricSources,
       });
     },
-    onSuccess: () => { setOpen(false); setConsent(false); qc.invalidateQueries({ queryKey: ['health', device.id] }); },
+    onSuccess: () => {
+      setOpen(false); setConsent(false); setDetectedFields([]); setDetectedNote('');
+      setForm({ ...EMPTY_HEALTH_FORM }); setFormError('');
+      qc.invalidateQueries({ queryKey: ['health', device.id] });
+    },
   });
+  const submit = () => {
+    const cpu = healthNum(form.cpuUsagePercent);
+    if (isEntered('cpuUsagePercent') && (cpu == null || cpu < 0 || cpu > 100)) {
+      setFormError('Utilisation CPU : saisissez un pourcentage entre 0 et 100, ou laissez le champ vide si vous ne le connaissez pas.');
+      return;
+    }
+    const battery = healthNum(form.batteryHealthPercent);
+    if (isEntered('batteryHealthPercent') && (battery == null || battery < 0 || battery > 100)) {
+      setFormError('Santé batterie : saisissez un pourcentage entre 0 et 100, ou laissez le champ vide si vous ne le connaissez pas.');
+      return;
+    }
+    setFormError('');
+    save.mutate();
+  };
   const detect = async () => {
     // Only what the browser actually exposes; everything else stays manual.
     const found: string[] = [];
+    const detectedKeys: string[] = [];
     const next = { ...form };
     try {
       const storage = (globalThis as any).navigator?.storage;
@@ -1117,48 +2042,91 @@ function HealthSection({ device }: { device: any }) {
         if (est?.quota) {
           next.storageTotalGb = String(Math.round(est.quota / 1e9));
           next.storageFreeGb = String(Math.max(0, Math.round((est.quota - (est.usage || 0)) / 1e9)));
+          detectedKeys.push('storageTotalGb', 'storageFreeGb');
           found.push('stockage du navigateur (quota web, pas tout le disque)');
         }
       }
       const mem = (globalThis as any).navigator?.deviceMemory;
-      if (mem) { next.ramTotalGb = String(mem); found.push('RAM approximative'); }
+      if (mem) { next.ramTotalGb = String(mem); detectedKeys.push('ramTotalGb'); found.push('RAM approximative'); }
       const battery = await (globalThis as any).navigator?.getBattery?.().catch(() => null);
-      if (battery?.level != null) found.push(`niveau de batterie actuel ${Math.round(battery.level * 100)} % (pas la santé)`);
+      if (battery?.level != null) found.push(`niveau de batterie actuel ${Math.round(battery.level * 100)} % (pas la santé, non enregistré comme santé)`);
     } catch { /* détection optionnelle */ }
     if (found.length) {
-      next.source = 'MIXED';
       setForm(next);
-      setDetectedNote(`Détecté : ${found.join(', ')}. Vérifiez et complétez le reste à la main — rien n’est inventé.`);
+      setDetectedFields(detectedKeys);
+      setDetectedNote(`Détecté : ${found.join(', ')}. Vérifiez et complétez le reste à la main — rien n’est inventé. Si vous modifiez une valeur détectée, elle sera étiquetée « manuel ».`);
     } else {
+      setDetectedFields([]);
       setDetectedNote('Rien de lisible sur cet appareil/navigateur (normal en Expo Go) : saisissez les valeurs à la main, elles seront étiquetées « manuel ».');
     }
   };
   const latest = q.data?.latest;
   const history = q.data?.history || [];
   const trend = q.data?.trend;
+  const metricCards = buildMetricCards(latest);
+
+  const renderMetricGrid = () => (
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 14 }}>
+      {metricCards.map((card) => {
+        const meta = metricSourceMeta(card.source, card.sourceLabel);
+        const unavailable = card.valueText == null;
+        return (
+          <View key={card.key} style={{
+            flexGrow: 1, flexBasis: '46%', minWidth: 140,
+            backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF',
+            borderRadius: 16, padding: 14,
+          }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+              <Icon name={card.icon} size={17} color={unavailable ? colors.muted : colors.teal} />
+              <Text style={{ flex: 1, color: colors.muted, fontSize: 12, fontWeight: '700' }}>{card.label}</Text>
+            </View>
+            <Text style={{
+              color: unavailable ? colors.muted : colors.navy,
+              fontSize: unavailable ? 15 : 20, fontWeight: '800', marginTop: 8,
+            }}>
+              {card.valueText ?? 'Non disponible'}
+            </Text>
+            {card.detail ? <Text style={[styles.muted, { fontSize: 12, marginTop: 3, lineHeight: 17 }]}>{card.detail}</Text> : null}
+            {card.statusText ? <Text style={[styles.muted, { fontSize: 12, marginTop: 3 }]}>{card.statusText}</Text> : null}
+            <View style={{ flexDirection: 'row', marginTop: 10 }}>
+              <Badge label={meta.label} color={meta.color} bg={meta.bg} />
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+
   return (
     <View style={{ marginTop: 14, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 14 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Icon name="heart-pulse" size={20} color={colors.teal} />
         <Text style={{ flex: 1, fontWeight: '800', color: colors.navy }}>Santé du PC</Text>
-        {latest ? (
+        {latest && latest.score != null ? (
           <Badge label={`${latest.score}/100`} color="#fff" bg={scoreColor(latest.score)} />
         ) : null}
       </View>
       {q.isLoading ? <Loading /> : q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} />
         : !latest ? (
-          <Text style={[styles.muted, { marginTop: 8, lineHeight: 20 }]}>
-            Aucun contrôle pour le moment. Avec votre accord, on suit stockage, batterie, température et mises à jour pour prévenir les pannes.
-          </Text>
+          <View style={{ marginTop: 8 }}>
+            <Text style={[styles.muted, { lineHeight: 20 }]}>
+              Aucun contrôle pour le moment : toutes les mesures sont donc « Non disponible ».
+              Avec votre accord, on suit CPU, RAM, disque, batterie, température et mises à jour pour prévenir les pannes.
+            </Text>
+            {renderMetricGrid()}
+          </View>
         ) : (
           <View style={{ marginTop: 10 }}>
-            <View style={{ height: 10, borderRadius: 5, backgroundColor: colors.slateSoft, overflow: 'hidden' }}>
-              <View style={{ height: '100%', width: `${latest.score}%`, backgroundColor: scoreColor(latest.score), borderRadius: 5 }} />
-            </View>
+            {latest.score != null ? (
+              <View style={{ height: 10, borderRadius: 5, backgroundColor: colors.slateSoft, overflow: 'hidden' }}>
+                <View style={{ height: '100%', width: `${Math.min(100, Math.max(0, latest.score))}%`, backgroundColor: scoreColor(latest.score), borderRadius: 5 }} />
+              </View>
+            ) : null}
             <Text style={[styles.muted, { fontSize: 12, marginTop: 6 }]}>
-              Dernier contrôle le {fmtDate(latest.createdAt)} · source : {latest.source === 'MANUAL' ? 'saisie manuelle' : latest.source === 'DETECTED' ? 'valeurs détectées' : 'détecté + manuel'}
+              Dernier contrôle le {fmtDate(latest.createdAt)} · source : {latest.source === 'MANUAL' ? 'saisie manuelle' : latest.source === 'DETECTED' ? 'valeurs détectées' : latest.source === 'MIXED' ? 'détecté + manuel' : 'non précisée'}
               {trend != null ? ` · ${trend >= 0 ? '+' : ''}${trend} pts depuis le précédent` : ''}
             </Text>
+            {renderMetricGrid()}
             {(latest.warnings || []).map((w: string, i: number) => (
               <Text key={i} style={{ color: colors.orange, marginTop: 8, lineHeight: 20 }}>⚠ {w}</Text>
             ))}
@@ -1169,7 +2137,7 @@ function HealthSection({ device }: { device: any }) {
               <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginTop: 14, height: 56 }}>
                 {[...history].reverse().map((h: any) => (
                   <View key={h.id} style={{ alignItems: 'center', gap: 4 }}>
-                    <View style={{ width: 22, height: Math.max(6, h.score * 0.45), borderRadius: 6, backgroundColor: scoreColor(h.score) }} />
+                    <View style={{ width: 22, height: Math.max(6, (h.score || 0) * 0.45), borderRadius: 6, backgroundColor: scoreColor(h.score || 0) }} />
                     <Text style={{ fontSize: 10, color: colors.muted }}>{h.score}</Text>
                   </View>
                 ))}
@@ -1191,20 +2159,25 @@ function HealthSection({ device }: { device: any }) {
           <View style={{ height: 10 }} />
           <Btn label="Détecter ce qui est lisible" variant="ghost" icon="scan" onPress={detect} />
           {detectedNote ? <Text style={[styles.muted, { fontSize: 13, marginTop: 8, lineHeight: 19 }]}>{detectedNote}</Text> : null}
-          <View style={{ height: 12 }} />
-          <Field label="Stockage total (Go)" value={form.storageTotalGb} onChangeText={(v: string) => setForm({ ...form, storageTotalGb: v })} keyboardType="numeric" placeholder="512" />
-          <Field label="Stockage libre (Go)" value={form.storageFreeGb} onChangeText={(v: string) => setForm({ ...form, storageFreeGb: v })} keyboardType="numeric" placeholder="96" />
-          <Field label="RAM totale (Go)" value={form.ramTotalGb} onChangeText={(v: string) => setForm({ ...form, ramTotalGb: v })} keyboardType="numeric" placeholder="16" />
-          <Field label="RAM utilisée (Go)" value={form.ramUsedGb} onChangeText={(v: string) => setForm({ ...form, ramUsedGb: v })} keyboardType="numeric" placeholder="9" />
-          <Field label="Santé batterie (% de l’origine)" value={form.batteryHealthPercent} onChangeText={(v: string) => setForm({ ...form, batteryHealthPercent: v })} keyboardType="numeric" placeholder="85" />
-          <Field label="Cycles de batterie" value={form.batteryCycles} onChangeText={(v: string) => setForm({ ...form, batteryCycles: v })} keyboardType="numeric" placeholder="450" />
-          <Field label="Température (°C)" value={form.temperatureC} onChangeText={(v: string) => setForm({ ...form, temperatureC: v })} keyboardType="numeric" placeholder="62" />
-          <Text style={styles.label}>Mises à jour du système</Text>
+          <Text style={[styles.muted, { fontSize: 13, marginTop: 8, lineHeight: 19, marginBottom: 12 }]}>
+            Chaque mesure sera étiquetée « Détecté », « Manuel » ou « Non disponible » selon son origine.
+            Laissez vide ce que vous ne connaissez pas : aucune valeur d’exemple ne sera enregistrée ni affichée comme réelle.
+          </Text>
+          <Field label="Utilisation CPU (%) — saisie manuelle" value={form.cpuUsagePercent} onChangeText={(v: string) => setField('cpuUsagePercent', v)} keyboardType="numeric" placeholder="Valeur lue dans le Gestionnaire des tâches, si vous la connaissez" />
+          <Field label="Stockage total (Go)" value={form.storageTotalGb} onChangeText={(v: string) => setField('storageTotalGb', v)} keyboardType="numeric" placeholder="Valeur lue sur votre PC, si vous la connaissez" />
+          <Field label="Stockage libre (Go)" value={form.storageFreeGb} onChangeText={(v: string) => setField('storageFreeGb', v)} keyboardType="numeric" placeholder="Valeur lue sur votre PC, si vous la connaissez" />
+          <Field label="RAM totale (Go)" value={form.ramTotalGb} onChangeText={(v: string) => setField('ramTotalGb', v)} keyboardType="numeric" placeholder="Valeur lue sur votre PC, si vous la connaissez" />
+          <Field label="RAM utilisée (Go) — saisie manuelle" value={form.ramUsedGb} onChangeText={(v: string) => setField('ramUsedGb', v)} keyboardType="numeric" placeholder="Valeur lue dans le Gestionnaire des tâches, si vous la connaissez" />
+          <Field label="Santé batterie (% de l’origine) — saisie manuelle" value={form.batteryHealthPercent} onChangeText={(v: string) => setField('batteryHealthPercent', v)} keyboardType="numeric" placeholder="Valeur lue sur votre PC, si vous la connaissez" />
+          <Field label="Cycles de batterie — saisie manuelle" value={form.batteryCycles} onChangeText={(v: string) => setField('batteryCycles', v)} keyboardType="numeric" placeholder="Valeur lue sur votre PC, si vous la connaissez" />
+          <Field label="Température (°C) — saisie manuelle" value={form.temperatureC} onChangeText={(v: string) => setField('temperatureC', v)} keyboardType="numeric" placeholder="Valeur lue sur votre PC, si vous la connaissez" />
+          <Text style={styles.label}>Mises à jour du système (Windows Update)</Text>
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
             {OS_STATUS.map((o) => <Chip key={o.key} label={o.label} active={form.osUpdateStatus === o.key} onPress={() => setForm({ ...form, osUpdateStatus: o.key })} />)}
           </View>
+          {formError ? <ErrorBox error={{ message: formError }} /> : null}
           {save.isError ? <ErrorBox error={save.error} /> : null}
-          <Btn label="Enregistrer le contrôle" icon="heart-pulse" loading={save.isPending} disabled={!consent} onPress={() => save.mutate()} />
+          <Btn label="Enregistrer le contrôle" icon="heart-pulse" loading={save.isPending} disabled={!consent} onPress={submit} />
           <View style={{ marginTop: 10 }}>
             <Btn label="Annuler" variant="ghost" onPress={() => setOpen(false)} />
           </View>

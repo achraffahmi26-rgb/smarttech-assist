@@ -5,6 +5,7 @@ import { prisma } from "../prisma";
 import { requireAuth, requireRole, signToken } from "../auth";
 import { asyncHandler, getPriorityRule, paramId, parseBody, publicUserSelect, slugify } from "../helpers";
 import { OPEN_STATUSES, isOverdue } from "../priority";
+import { buildHealthMetrics, healthLabel, normalizeMetricSources } from "../health";
 
 export const coreRouter = Router();
 
@@ -337,7 +338,24 @@ coreRouter.patch(
   }),
 );
 
-// ---------- Dashboard (role-shaped) ----------
+// ---------- Dashboard (role-shaped decision aggregates) ----------
+const TICKET_STATUSES = [
+  "NOUVEAU", "EN_COURS", "EN_ATTENTE_ETUDIANT",
+  "EN_ATTENTE_APPROBATION", "RESOLU", "CLOTURE", "ANNULE",
+] as const;
+
+function avgResolutionHoursOf(
+  tickets: { createdAt: Date; resolvedAt: Date | null }[],
+): number | null {
+  const resolved = tickets.filter((t) => t.resolvedAt);
+  if (resolved.length === 0) return null;
+  const total = resolved.reduce(
+    (sum, t) => sum + (t.resolvedAt!.getTime() - t.createdAt.getTime()),
+    0,
+  );
+  return Math.round((total / resolved.length / 3600_000) * 10) / 10;
+}
+
 coreRouter.get(
   "/dashboard",
   requireAuth,
@@ -345,37 +363,168 @@ coreRouter.get(
     const user = req.user!;
     const now = new Date();
     if (user.role === "STUDENT") {
-      const [open, resolved, appointments, pendingQuotes, notifications] = await Promise.all([
+      const [
+        open, resolved, appointments, pendingQuotes, notifications,
+        byStatusRaw, nextAppointment, recentResolved, snapshots,
+        importantNotifications,
+      ] = await Promise.all([
         prisma.ticket.count({ where: { studentId: user.id, status: { in: [...OPEN_STATUSES] } } }),
         prisma.ticket.count({ where: { studentId: user.id, status: { in: ["RESOLU", "CLOTURE"] } } }),
         prisma.appointment.count({ where: { studentId: user.id, status: { in: ["PENDING", "CONFIRMED"] }, startsAt: { gte: now } } }),
         prisma.partQuote.count({ where: { status: "PENDING", ticket: { studentId: user.id } } }),
         prisma.notification.count({ where: { userId: user.id, isRead: false } }),
+        prisma.ticket.groupBy({
+          by: ["status"],
+          where: { studentId: user.id },
+          _count: { _all: true },
+        }),
+        prisma.appointment.findFirst({
+          where: {
+            studentId: user.id,
+            status: { in: ["PENDING", "CONFIRMED"] },
+            startsAt: { gte: now },
+          },
+          include: {
+            ticket: { select: { id: true, code: true, title: true } },
+            technician: { select: { id: true, firstName: true, lastName: true } },
+          },
+          orderBy: { startsAt: "asc" },
+        }),
+        prisma.ticket.findMany({
+          where: { studentId: user.id, status: { in: ["RESOLU", "CLOTURE"] } },
+          select: {
+            id: true, code: true, title: true, status: true,
+            createdAt: true, resolvedAt: true,
+            category: { select: { id: true, name: true } },
+            repairs: {
+              select: { id: true, summary: true, partReplaced: true, createdAt: true },
+              orderBy: { createdAt: "desc" },
+            },
+          },
+          orderBy: [{ resolvedAt: "desc" }, { createdAt: "desc" }],
+          take: 5,
+        }),
+        prisma.deviceHealthSnapshot.findMany({
+          where: { studentId: user.id },
+          include: { device: { select: { id: true, brand: true, model: true } } },
+          orderBy: { createdAt: "desc" },
+        }),
+        prisma.notification.findMany({
+          where: { userId: user.id, isRead: false },
+          orderBy: { createdAt: "desc" },
+          take: 5,
+        }),
       ]);
-      res.json({ role: user.role, open, resolved, appointments, pendingQuotes, notifications });
+      const ticketStatusCounts: Record<string, number> = Object.fromEntries(
+        TICKET_STATUSES.map((status) => [status, 0]),
+      );
+      for (const row of byStatusRaw) ticketStatusCounts[row.status] = row._count._all;
+      // Latest snapshot per device = current PC health alerts.
+      const latestByDevice = new Map<number, (typeof snapshots)[number]>();
+      for (const snap of snapshots) {
+        if (!latestByDevice.has(snap.deviceId)) latestByDevice.set(snap.deviceId, snap);
+      }
+      const healthAlerts = [...latestByDevice.values()].map((snap) => {
+        let warnings: string[] = [];
+        try { warnings = JSON.parse(snap.warnings) as string[]; } catch { warnings = []; }
+        let claimed = {};
+        try { claimed = JSON.parse(snap.metricSourcesJson || "{}"); } catch { claimed = {}; }
+        const metricSources = normalizeMetricSources({ ...snap, metricSources: claimed });
+        return {
+          deviceId: snap.deviceId,
+          device: snap.device,
+          deviceLabel: `${snap.device.brand} ${snap.device.model}`,
+          score: snap.score,
+          label: healthLabel(snap.score),
+          warnings,
+          metrics: buildHealthMetrics({ ...snap, metricSources }),
+          createdAt: snap.createdAt,
+        };
+      });
+      res.json({
+        role: user.role, open, resolved, appointments, pendingQuotes, notifications,
+        ticketStatusCounts,
+        nextAppointment,
+        repairHistory: { resolvedCount: resolved, recent: recentResolved },
+        healthAlerts,
+        importantNotifications,
+        unreadNotifications: notifications,
+      });
       return;
     }
     if (user.role === "TECHNICIAN") {
       const startOfDay = new Date(now); startOfDay.setHours(0, 0, 0, 0);
       const endOfDay = new Date(now); endOfDay.setHours(23, 59, 59, 999);
-      const assignedTickets = await prisma.ticket.findMany({
-        where: { technicianId: user.id, status: { in: [...OPEN_STATUSES] } },
-        select: { status: true, slaDueAt: true, priorityLevel: true },
-      });
-      const [todayAppointments, unassigned] = await Promise.all([
+      const ticketSelect = {
+        id: true, code: true, title: true, status: true,
+        priorityLevel: true, priorityScore: true, slaDueAt: true, createdAt: true,
+        student: { select: { id: true, firstName: true, lastName: true } },
+        category: { select: { id: true, name: true } },
+      } as const;
+      const [
+        assignedTickets, todayAppointments, unassigned, todayPlanning,
+        resolvedTickets, feedbackAgg,
+      ] = await Promise.all([
+        prisma.ticket.findMany({
+          where: { technicianId: user.id, status: { in: [...OPEN_STATUSES] } },
+          select: ticketSelect,
+          orderBy: [{ priorityScore: "desc" }, { createdAt: "asc" }],
+        }),
         prisma.appointment.count({
           where: { technicianId: user.id, status: { in: ["PENDING", "CONFIRMED"] }, startsAt: { gte: startOfDay, lte: endOfDay } },
         }),
         prisma.ticket.count({ where: { technicianId: null, status: { in: [...OPEN_STATUSES] } } }),
+        prisma.appointment.findMany({
+          where: {
+            technicianId: user.id,
+            status: { in: ["PENDING", "CONFIRMED"] },
+            startsAt: { gte: startOfDay, lte: endOfDay },
+          },
+          include: {
+            ticket: { select: { id: true, code: true, title: true, priorityLevel: true } },
+            student: { select: { id: true, firstName: true, lastName: true } },
+          },
+          orderBy: { startsAt: "asc" },
+        }),
+        prisma.ticket.findMany({
+          where: { technicianId: user.id, status: { in: ["RESOLU", "CLOTURE"] } },
+          select: { createdAt: true, resolvedAt: true },
+        }),
+        prisma.feedback.aggregate({
+          where: { ticket: { technicianId: user.id } },
+          _avg: { rating: true },
+          _count: { _all: true },
+        }),
       ]);
+      const urgentTickets = assignedTickets.filter(
+        (t) => t.priorityLevel === "CRITIQUE" || t.priorityLevel === "HAUTE",
+      );
+      const overdueTickets = assignedTickets.filter((t) => isOverdue(t, now));
       res.json({
         role: user.role,
         assigned: assignedTickets.length,
-        urgent: assignedTickets.filter((t) => t.priorityLevel === "CRITIQUE" || t.priorityLevel === "HAUTE").length,
-        overdue: assignedTickets.filter((t) => isOverdue(t, now)).length,
+        urgent: urgentTickets.length,
+        overdue: overdueTickets.length,
         todayAppointments,
         workload: assignedTickets.length,
         unassigned,
+        urgentTickets: urgentTickets.slice(0, 10),
+        overdueTickets: overdueTickets.slice(0, 10),
+        todayPlanning,
+        workloadDetail: {
+          openAssigned: assignedTickets.length,
+          urgent: urgentTickets.length,
+          overdue: overdueTickets.length,
+          unassignedAvailable: unassigned,
+        },
+        performance: {
+          resolvedCount: resolvedTickets.length,
+          avgResolutionHours: avgResolutionHoursOf(resolvedTickets),
+          satisfactionAvg: feedbackAgg._avg.rating
+            ? Math.round(feedbackAgg._avg.rating * 10) / 10
+            : null,
+          feedbackCount: feedbackAgg._count._all,
+        },
       });
       return;
     }
@@ -395,26 +544,39 @@ coreRouter.get(
       ]);
     const categories = await prisma.category.findMany();
     const catName = new Map(categories.map((c) => [c.id, c.name]));
-    const avgResolutionHours = allResolved.length
-      ? Math.round(
-          (allResolved.reduce((s, t) => s + (t.resolvedAt!.getTime() - t.createdAt.getTime()), 0) /
-            allResolved.length / 3600_000) * 10,
-        ) / 10
-      : 0;
+    const avgResolutionHours = avgResolutionHoursOf(allResolved) ?? 0;
     const overdueTickets = overdueCandidates.filter((t) => isOverdue(t, now)).length;
+    const slaCompliance = totalTickets ? Math.round(((totalTickets - overdueTickets) / totalTickets) * 100) : 100;
+    const satisfactionAvg = feedbackAgg._avg.rating ? Math.round(feedbackAgg._avg.rating * 10) / 10 : null;
+    const byCategory = byCategoryRaw.map((r) => ({
+      categoryId: r.categoryId,
+      category: catName.get(r.categoryId) ?? `#${r.categoryId}`,
+      count: r._count._all,
+    }));
     const techs = await prisma.user.findMany({
       where: { role: "TECHNICIAN", isActive: true },
       select: { id: true, firstName: true, lastName: true, technicianProfile: true },
     });
     const technicianWorkload = await Promise.all(
-      techs.map(async (t) => ({
-        technicianId: t.id,
-        name: `${t.firstName} ${t.lastName}`,
-        isAvailable: t.technicianProfile?.isAvailable ?? false,
-        openTickets: await prisma.ticket.count({
-          where: { technicianId: t.id, status: { in: [...OPEN_STATUSES] } },
-        }),
-      })),
+      techs.map(async (t) => {
+        const [openTicketsForTech, resolvedForTech] = await Promise.all([
+          prisma.ticket.count({
+            where: { technicianId: t.id, status: { in: [...OPEN_STATUSES] } },
+          }),
+          prisma.ticket.findMany({
+            where: { technicianId: t.id, status: { in: ["RESOLU", "CLOTURE"] } },
+            select: { createdAt: true, resolvedAt: true },
+          }),
+        ]);
+        return {
+          technicianId: t.id,
+          name: `${t.firstName} ${t.lastName}`,
+          isAvailable: t.technicianProfile?.isAvailable ?? false,
+          openTickets: openTicketsForTech,
+          resolvedTickets: resolvedForTech.length,
+          avgResolutionHours: avgResolutionHoursOf(resolvedForTech),
+        };
+      }),
     );
     res.json({
       role: user.role,
@@ -422,14 +584,26 @@ coreRouter.get(
       openTickets,
       resolvedTickets,
       avgResolutionHours,
-      byCategory: byCategoryRaw.map((r) => ({ category: catName.get(r.categoryId) ?? `#${r.categoryId}`, count: r._count._all })),
+      byCategory,
+      statsByCategory: byCategory,
       byStatus: byStatusRaw.map((r) => ({ status: r.status, count: r._count._all })),
-      satisfactionAvg: feedbackAgg._avg.rating ? Math.round(feedbackAgg._avg.rating * 10) / 10 : null,
+      satisfactionAvg,
       feedbackCount: feedbackAgg._count._all,
       technicianWorkload,
       overdueTickets,
       slaBreaches: overdueTickets,
-      slaCompliance: totalTickets ? Math.round(((totalTickets - overdueTickets) / totalTickets) * 100) : 100,
+      slaCompliance,
+      slaCompliancePercent: slaCompliance,
+      performance: {
+        totalTickets,
+        openTickets,
+        resolvedTickets,
+        avgResolutionHours,
+        satisfactionAvg,
+        feedbackCount: feedbackAgg._count._all,
+        overdueTickets,
+        slaCompliancePercent: slaCompliance,
+      },
       aiResolutionRate: await (async () => {
         const [total, resolved] = await Promise.all([
           prisma.diagnosisSession.count(),

@@ -173,7 +173,13 @@ export async function createTicket(input: CreateTicketInput) {
     ticket.id,
     input.studentId,
     "CREATED",
-    `Ticket créé. ${priority.justification}`,
+    `Demande enregistrée : ${ticket.title} (${ticket.code}). ${priority.justification}`,
+  );
+  await addHistory(
+    ticket.id,
+    input.studentId,
+    "PROBLEM_IDENTIFIED",
+    `Classification ${classification} · catégorie « ${category.name} » (${kind}) · priorité ${priority.level} (${priority.score}/100).`,
   );
   if (technicianId) {
     await addHistory(ticket.id, technicianId, "AUTO_ASSIGNED", "Assignation automatique (spécialité + charge).");

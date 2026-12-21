@@ -11,39 +11,6 @@ import {
   statusMeta, styles, useWide,
 } from './components';
 
-const num = (obj: any, keys: string[], fallback = 0) => {
-  for (const k of keys) { const v = obj?.[k]; if (v != null && !isNaN(Number(v))) return Number(v); }
-  return fallback;
-};
-const statEntries = (d: any): [string, number][] => {
-  if (!d || typeof d !== 'object') return [];
-  const src = d.stats || d.summary || d;
-  return Object.entries(src).filter(([, v]) => typeof v === 'number') as [string, number][];
-};
-const LABELS: Record<string, string> = {
-  totalTickets: 'Tickets au total', openTickets: 'Tickets ouverts', resolvedTickets: 'Résolus',
-  overdueTickets: 'En retard (SLA)', urgentTickets: 'Urgents', myTickets: 'Mes tickets',
-  unassignedTickets: 'Non assignés', avgResolutionHours: 'Résolution moy. (h)',
-  satisfaction: 'Satisfaction /5', aiResolutionRate: 'Résolution IA %', slaRate: 'SLA respecté %',
-  totalUsers: 'Utilisateurs', totalStudents: 'Étudiants', totalTechnicians: 'Techniciens',
-  pendingQuotes: 'Devis en attente', appointmentsToday: "RDV aujourd'hui",
-  satisfactionAvg: 'Satisfaction /5', feedbackCount: 'Évaluations', slaBreaches: 'Dépassements SLA',
-  quotesAccepted: 'Devis acceptés', quotesRefused: 'Devis refusés',
-};
-function KpiGrid({ data }: { data: any }) {
-  const entries = statEntries(data);
-  if (!entries.length) return null;
-  return (
-    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-      {entries.slice(0, 8).map(([k, v]) => (
-        <Card key={k} style={{ flexGrow: 1, flexBasis: '22%', minWidth: 140 }}>
-          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.navy }}>{Number.isInteger(v) ? v : v.toFixed(1)}</Text>
-          <Text style={[styles.muted, { fontSize: 12 }]}>{LABELS[k] || k}</Text>
-        </Card>
-      ))}
-    </View>
-  );
-}
 function Bars({ items }: { items: { label: string; value: number; color?: string }[] }) {
   const max = Math.max(1, ...items.map((i) => i.value));
   if (!items.length) return <Text style={styles.muted}>Aucune donnée.</Text>;
@@ -88,23 +55,193 @@ function StatusDonut({ tickets }: { tickets: any[] }) {
   );
 }
 
+/* --- Lecture défensive des agrégats dashboard (nouveau contrat comme ancien) --- */
+const pick = (obj: any, keys: string[]) => {
+  for (const k of keys) if (obj?.[k] != null) return obj[k];
+  return undefined;
+};
+const pickList = (obj: any, keys: string[]): any[] => {
+  const v = pick(obj, keys);
+  if (Array.isArray(v)) return v;
+  if (Array.isArray(v?.items)) return v.items;
+  if (Array.isArray(v?.data)) return v.data;
+  return [];
+};
+const pickNum = (obj: any, keys: string[]): number | null => {
+  const v = pick(obj, keys);
+  if (v != null && typeof v === 'object') return pickNum(v, ['value', 'count', 'average', 'avg', 'rate', 'total']);
+  const n = Number(v);
+  return v != null && v !== '' && Number.isFinite(n) ? n : null;
+};
+const isClosedTicket = (t: any) => ['RESOLU', 'CLOTURE', 'ANNULE'].includes(String(t?.status || '').toUpperCase());
+const isUrgentTicket = (t: any) => !isClosedTicket(t)
+  && (Number(t?.priorityScore) >= 70 || /URGENT|CRIT|HAUT|HIGH/.test(String(t?.priorityLevel || '').toUpperCase()));
+const fmtHours = (h: number | null): string => {
+  if (h == null) return '—';
+  if (h < 1) return `${Math.round(h * 60)} min`;
+  if (h < 48) return `${Number.isInteger(h) ? h : h.toFixed(1)} h`;
+  return `${(h / 24).toFixed(1)} j`;
+};
+function PerfCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <Card style={{ flexGrow: 1, flexBasis: '30%', minWidth: 140 }}>
+      <Text style={{ fontSize: 26, fontWeight: '800', color: colors.navy }}>{value}</Text>
+      <Text style={[styles.muted, { fontSize: 12, marginTop: 2 }]}>{label}</Text>
+      {hint ? <Text style={[styles.muted, { fontSize: 11, marginTop: 2 }]}>{hint}</Text> : null}
+    </Card>
+  );
+}
+
 /* ---------------- TECHNICIEN ---------------- */
 export function TechDashboard({ nav }: { nav: Nav }) {
   const user = useAuth((s) => s.user)!;
   const dashQ = useQuery({ queryKey: ['dashboard'], queryFn: () => api.dashboard() });
   const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
+  const dash: any = dashQ.data || {};
+  const dashPlanning = pickList(dash, ['todayPlanning', 'planningToday', 'todayAppointments', 'planning', 'schedule', 'appointments']);
+  const apptsQ = useQuery({
+    queryKey: ['appointments'], queryFn: () => api.appointments(),
+    enabled: dashQ.isFetched && dashPlanning.length === 0,
+  });
   const tickets = asArray(ticketsQ.data);
-  const urgent = tickets.filter((t: any) => t.isOverdue || Number(t.priorityScore) >= 70)
-    .sort((a: any, b: any) => Number(b.priorityScore || 0) - Number(a.priorityScore || 0));
-  return (
-    <Screen title={`Bonjour, ${user.firstName}`} subtitle="File prioritaire : urgents et retards SLA d’abord.">
-      {dashQ.isLoading ? <Loading /> : dashQ.isError ? <ErrorBox error={dashQ.error} retry={() => dashQ.refetch()} /> : <KpiGrid data={dashQ.data} />}
+  const byPriority = (a: any, b: any) => Number(b.priorityScore || 0) - Number(a.priorityScore || 0);
+
+  const urgentFromDash = pickList(dash, ['urgentTickets', 'urgent']);
+  const urgent = (urgentFromDash.length ? urgentFromDash : tickets.filter(isUrgentTicket))
+    .filter((t: any) => !isClosedTicket(t)).slice().sort(byPriority);
+  const overdueFromDash = pickList(dash, ['overdueTickets', 'overdue', 'slaBreachesList']);
+  const overdue = (overdueFromDash.length ? overdueFromDash
+    : tickets.filter((t: any) => t.isOverdue && !isClosedTicket(t)))
+    .filter((t: any) => !isClosedTicket(t)).slice().sort(byPriority);
+
+  const today = new Date().toDateString();
+  const planning = (dashPlanning.length ? dashPlanning : asArray(apptsQ.data))
+    .filter((a: any) => !['ANNULE', 'CANCELLED'].includes(String(a.status || '').toUpperCase()))
+    .filter((a: any) => {
+      const d = new Date(a.startsAt || a.startAt || a.date);
+      return isNaN(d.getTime()) || d.toDateString() === today;
+    })
+    .sort((a: any, b: any) => new Date(a.startsAt || a.startAt || a.date).getTime() - new Date(b.startsAt || b.startAt || b.date).getTime());
+
+  const mine = tickets.filter((t: any) => t.technician?.id === user.id || t.technicianId === user.id);
+  const mineOpen = mine.filter((t: any) => !isClosedTicket(t));
+  const workloadRaw = pick(dash, ['workload', 'charge', 'myWorkload']);
+  const workloadItems: { label: string; value: number; color?: string }[] = (() => {
+    if (Array.isArray(workloadRaw)) {
+      return workloadRaw.map((w: any) => ({
+        label: String(w.label || w.name || w.status || 'Charge'),
+        value: Number(w.value ?? w.count ?? w.openTickets ?? 0),
+        color: colors.teal,
+      })).filter((w) => Number.isFinite(w.value));
+    }
+    if (workloadRaw && typeof workloadRaw === 'object') {
+      const entries: Array<[string, string[]]> = [
+        ['Tickets ouverts (moi)', ['openTickets', 'open', 'assignedOpen']],
+        ['En cours', ['inProgress', 'enCours']],
+        ['En attente de l’étudiant', ['waitingStudent', 'waiting', 'enAttente']],
+        ['Non assignés (file)', ['unassignedTickets', 'unassigned']],
+      ];
+      const items = entries
+        .map(([label, keys]) => ({ label, value: pickNum(workloadRaw, keys), color: colors.teal }))
+        .filter((w) => w.value != null) as { label: string; value: number; color: string }[];
+      if (items.length) return items;
+    }
+    return [
+      { label: 'Assignés à moi (ouverts)', value: mineOpen.length, color: colors.teal },
+      { label: 'En cours (moi)', value: mineOpen.filter((t: any) => t.status === 'EN_COURS').length, color: colors.accent },
+      { label: 'En attente de l’étudiant', value: mineOpen.filter((t: any) => String(t.status).startsWith('EN_ATTENTE')).length, color: colors.purple },
+      { label: 'Non assignés (file)', value: tickets.filter((t: any) => !t.technician && !t.technicianId && !isClosedTicket(t)).length, color: colors.orange },
+    ];
+  })();
+
+  const perfRaw = pick(dash, ['performance', 'personalPerformance', 'myPerformance', 'technicianPerformance']) || {};
+  const myResolved = mine.filter((t: any) => ['RESOLU', 'CLOTURE'].includes(t.status));
+  const resolvedCount = pickNum(perfRaw, ['resolvedTickets', 'resolvedCount', 'resolved', 'ticketsResolved'])
+    ?? pickNum(dash, ['myResolvedTickets', 'resolvedByMe'])
+    ?? (ticketsQ.data ? myResolved.length : null);
+  const derivedAvgHours = (() => {
+    const spans = myResolved
+      .map((t: any) => {
+        const end = new Date(t.resolvedAt || t.closedAt || t.updatedAt).getTime();
+        const start = new Date(t.createdAt).getTime();
+        return Number.isFinite(end) && Number.isFinite(start) && end > start ? (end - start) / 3600000 : null;
+      })
+      .filter((v: any) => v != null) as number[];
+    return spans.length ? spans.reduce((a, b) => a + b, 0) / spans.length : null;
+  })();
+  const avgHours = pickNum(perfRaw, ['avgResolutionHours', 'averageResolutionHours', 'avgResolutionTimeHours', 'meanResolutionHours'])
+    ?? (() => {
+      const days = pickNum(perfRaw, ['avgResolutionDays', 'averageResolutionDays']);
+      return days != null ? days * 24 : null;
+    })()
+    ?? derivedAvgHours;
+  const myRatings = mine.map((t: any) => Number(t.feedback?.rating)).filter((v: number) => Number.isFinite(v) && v > 0);
+  const satisfaction = pickNum(perfRaw, ['satisfaction', 'avgSatisfaction', 'satisfactionAvg', 'averageRating'])
+    ?? (myRatings.length ? myRatings.reduce((a, b) => a + b, 0) / myRatings.length : null);
+  const feedbackCount = pickNum(perfRaw, ['feedbackCount', 'ratingsCount', 'reviewsCount']) ?? (myRatings.length || null);
+
+  const ticketSection = (title: string, list: any[], emptyTitle: string, emptyText: string) => (
+    <>
       <SectionTitle action={<Pressable onPress={() => nav.setTab('tickets')}><Text style={{ color: colors.accent, fontWeight: '700' }}>Toute la file →</Text></Pressable>}>
-        ⚠ Urgents / en retard ({urgent.length})
+        {title} ({list.length})
       </SectionTitle>
-      {ticketsQ.isLoading ? <Loading /> : ticketsQ.isError ? <ErrorBox error={ticketsQ.error} retry={() => ticketsQ.refetch()} />
-        : urgent.length === 0 ? <Empty icon="check-circle" title="Rien d’urgent" text="Aucun ticket urgent ou en retard. Beau travail." />
-        : urgent.slice(0, 6).map((t: any) => <TicketCard key={t.id} ticket={t} showStudent onPress={() => nav.go('ticket', { id: t.id })} />)}
+      {ticketsQ.isLoading && !list.length ? <Loading /> : ticketsQ.isError && !list.length ? <ErrorBox error={ticketsQ.error} retry={() => ticketsQ.refetch()} />
+        : list.length === 0 ? <Empty icon="check-circle" title={emptyTitle} text={emptyText} />
+        : list.slice(0, 4).map((t: any) => <TicketCard key={t.id} ticket={t} showStudent onPress={() => nav.go('ticket', { id: t.id })} />)}
+    </>
+  );
+
+  return (
+    <Screen title={`Bonjour, ${user.firstName}`} subtitle="Décisions du jour : urgents et retards SLA d’abord, puis planning et charge.">
+      {dashQ.isError ? <ErrorBox error={dashQ.error} retry={() => dashQ.refetch()} /> : null}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+        <PerfCard label="Tickets urgents" value={String(urgent.length)} />
+        <PerfCard label="En retard (SLA)" value={String(overdue.length)} />
+        <PerfCard label="Rendez-vous aujourd’hui" value={String(planning.length)} />
+        <PerfCard label="Mes tickets ouverts" value={String(mineOpen.length)} />
+      </View>
+
+      {ticketSection('⚠ Urgents', urgent, 'Rien d’urgent', 'Aucun ticket urgent pour le moment. Beau travail.')}
+      {ticketSection('⏰ En retard (SLA dépassé)', overdue, 'Aucun retard', 'Aucun ticket ne dépasse son délai SLA.')}
+
+      <SectionTitle action={<Pressable onPress={() => nav.go('appointments')}><Text style={{ color: colors.accent, fontWeight: '700' }}>Tous les RDV →</Text></Pressable>}>
+        Planning du jour ({planning.length})
+      </SectionTitle>
+      {apptsQ.isLoading && !planning.length ? <Loading />
+        : planning.length === 0 ? <Empty icon="calendar" title="Aucun rendez-vous aujourd’hui" text="Votre journée est libre pour la file de tickets." />
+        : (
+          <Card>
+            {planning.map((a: any, i: number) => (
+              <Pressable key={a.id || i} onPress={() => (a.ticket?.id || a.ticketId ? nav.go('ticket', { id: a.ticket?.id || a.ticketId }) : nav.go('appointments'))}
+                style={{ flexDirection: 'row', gap: 12, paddingVertical: 10, borderBottomWidth: i < planning.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
+                <Icon name="calendar" size={20} color={colors.teal} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.text, fontWeight: '700' }}>
+                    {fmtDate(a.startsAt || a.startAt || a.date)}{a.endsAt ? ` → ${fmtDate(a.endsAt)}` : ''}
+                  </Text>
+                  <Text style={[styles.muted, { fontSize: 13, marginTop: 2 }]}>
+                    {[a.student ? fullName(a.student) : null,
+                      a.ticket?.code ? `Ticket ${a.ticket.code}` : a.ticket?.title,
+                      a.location].filter(Boolean).join(' · ') || 'Intervention'}
+                  </Text>
+                </View>
+                <Icon name="chevron-right" size={18} color={colors.muted} />
+              </Pressable>
+            ))}
+          </Card>
+        )}
+
+      <SectionTitle>Ma charge de travail</SectionTitle>
+      <Card><Bars items={workloadItems} /></Card>
+
+      <SectionTitle>Ma performance</SectionTitle>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+        <PerfCard label="Tickets résolus (perso)" value={resolvedCount != null ? String(resolvedCount) : '—'} />
+        <PerfCard label="Résolution moyenne" value={fmtHours(avgHours)} hint={avgHours == null ? 'Pas encore de ticket résolu' : undefined} />
+        <PerfCard label="Satisfaction /5"
+          value={satisfaction != null ? satisfaction.toFixed(1) : '—'}
+          hint={feedbackCount ? `${feedbackCount} avis étudiant(s)` : 'Pas encore d’avis'} />
+      </View>
     </Screen>
   );
 }
@@ -272,10 +409,22 @@ export function AdminDashboard({ nav }: { nav: Nav }) {
   const tickets = asArray(ticketsQ.data);
   const d: any = dashQ.data || {};
   const byCat = useMemo(() => {
+    const fromDash = pickList(d, ['ticketsByCategory', 'byCategory', 'categories', 'categoryCounts']);
+    if (fromDash.length) {
+      return fromDash.map((c: any) => ({
+        label: String(c.label || c.name || c.category?.name || c.categoryName || c.category || 'Autre'),
+        value: Number(c.value ?? c.count ?? c.total ?? 0),
+      })).filter((c: any) => Number.isFinite(c.value)).sort((a: any, b: any) => b.value - a.value);
+    }
+    if (d.categoryCounts && typeof d.categoryCounts === 'object') {
+      return Object.entries(d.categoryCounts)
+        .map(([label, value]) => ({ label, value: Number(value) }))
+        .filter((c) => Number.isFinite(c.value)).sort((a, b) => b.value - a.value);
+    }
     const m: Record<string, number> = {};
     tickets.forEach((t: any) => { const k = t.category?.name || 'Autre'; m[k] = (m[k] || 0) + 1; });
     return Object.entries(m).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
-  }, [tickets]);
+  }, [tickets, dashQ.data]);
   const volume = useMemo(() => {
     const days = [...Array(7)].map((_, i) => { const dt = new Date(); dt.setDate(dt.getDate() - (6 - i)); return dt; });
     return days.map((dt) => ({
@@ -284,21 +433,56 @@ export function AdminDashboard({ nav }: { nav: Nav }) {
       color: colors.blue,
     }));
   }, [tickets]);
+  // KPI admin : agrégats plats ou imbriqués (kpis/stats/sla/satisfaction),
+  // « — » quand la donnée est absente, jamais un 0 inventé.
+  const nested = [d, d.kpis, d.stats, d.summary].filter(Boolean);
+  const kpiNum = (keys: string[]) => {
+    for (const src of nested) { const v = pickNum(src, keys); if (v != null) return v; }
+    return null;
+  };
+  const slaRate = kpiNum(['slaRate', 'slaCompliance', 'slaComplianceRate']) ?? pickNum(d.sla, ['rate', 'compliance', 'respectedPercent', 'percent']);
+  const slaBreaches = kpiNum(['slaBreaches', 'overdueTickets', 'overdueCount'])
+    ?? pickNum(d.sla, ['breaches', 'breached', 'overdue'])
+    ?? (ticketsQ.data ? tickets.filter((t: any) => t.isOverdue && !isClosedTicket(t)).length : null);
+  const satisfaction = kpiNum(['satisfaction', 'avgSatisfaction', 'satisfactionAvg', 'averageRating'])
+    ?? pickNum(d.satisfaction, ['average', 'avg', 'value']);
+  const feedbackCount = kpiNum(['feedbackCount', 'ratingsCount']) ?? pickNum(d.satisfaction, ['count', 'feedbackCount']);
+  const fmtKpi = (v: number | null, suffix = '') =>
+    v == null ? '—' : `${Number.isInteger(v) ? v : v.toFixed(1)}${suffix}`;
   const kpis = [
-    { label: 'Tickets ouverts', value: num(d, ['openTickets'], tickets.filter((t: any) => !['RESOLU', 'CLOTURE', 'ANNULE'].includes(t.status)).length) },
-    { label: 'Résolution moy. (h)', value: num(d, ['avgResolutionHours', 'averageResolutionHours']) },
-    { label: 'Résolution IA %', value: num(d, ['aiResolutionRate', 'aiResolutionPercent']) },
-    { label: 'Satisfaction /5', value: num(d, ['satisfaction', 'avgSatisfaction', 'satisfactionAvg']) },
-    { label: 'SLA respecté %', value: num(d, ['slaRate', 'slaCompliance']) },
+    { label: 'Tickets ouverts', value: fmtKpi(kpiNum(['openTickets', 'openCount']) ?? (ticketsQ.data ? tickets.filter((t: any) => !isClosedTicket(t)).length : null)) },
+    { label: 'SLA respecté', value: fmtKpi(slaRate, ' %') },
+    { label: 'Dépassements SLA', value: fmtKpi(slaBreaches) },
+    { label: 'Satisfaction /5', value: fmtKpi(satisfaction), hint: feedbackCount ? `${feedbackCount} avis` : undefined },
+    { label: 'Résolution moy.', value: fmtHours(kpiNum(['avgResolutionHours', 'averageResolutionHours'])) },
+    { label: 'Résolution IA', value: fmtKpi(kpiNum(['aiResolutionRate', 'aiResolutionPercent']), ' %') },
   ];
+  const workloadFromDash = pickList(d, ['technicianWorkload', 'workloadByTechnician', 'workload']);
+  if (!workloadFromDash.length && d.workload && typeof d.workload === 'object' && !Array.isArray(d.workload)) {
+    Object.entries(d.workload).forEach(([label, value]) => {
+      if (Number.isFinite(Number(value))) workloadFromDash.push({ label, value: Number(value) });
+    });
+  }
+  const workloadItems = workloadFromDash.length
+    ? workloadFromDash.map((w: any) => ({
+        label: `${w.label || w.name || (w.technician ? fullName(w.technician) : fullName(w))}${w.isAvailable === false ? ' (indispo.)' : ''}`,
+        value: Number(w.value ?? w.count ?? w.openTickets ?? w.assignedTickets ?? 0),
+        color: colors.teal,
+      })).filter((w: any) => Number.isFinite(w.value))
+    : asArray(techsQ.data).map((t: any) => ({
+        label: `${fullName(t)}${t.isAvailable === false ? ' (indispo.)' : ''}`,
+        value: Number(t.openTickets ?? t.assignedTickets ?? t.ticketCount ?? 0),
+        color: colors.teal,
+      }));
   return (
     <Screen title="Vue d’ensemble" subtitle="Activité du support PC étudiant en un coup d’œil.">
       {dashQ.isError ? <ErrorBox error={dashQ.error} retry={() => dashQ.refetch()} /> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
         {kpis.map((k) => (
           <Card key={k.label} style={{ flexGrow: 1, flexBasis: '18%', minWidth: 150 }}>
-            <Text style={{ fontSize: 26, fontWeight: '800', color: colors.navy }}>{Number.isInteger(k.value) ? k.value : k.value.toFixed(1)}</Text>
+            <Text style={{ fontSize: 26, fontWeight: '800', color: colors.navy }}>{k.value}</Text>
             <Text style={[styles.muted, { fontSize: 12 }]}>{k.label}</Text>
+            {(k as any).hint ? <Text style={[styles.muted, { fontSize: 11 }]}>{(k as any).hint}</Text> : null}
           </Card>
         ))}
       </View>
@@ -315,8 +499,9 @@ export function AdminDashboard({ nav }: { nav: Nav }) {
           <Card>{ticketsQ.isLoading ? <Loading /> : <Bars items={byCat} />}</Card>
           <SectionTitle>Charge des techniciens</SectionTitle>
           <Card>
-            {techsQ.isLoading ? <Loading /> : techsQ.isError ? <ErrorBox error={techsQ.error} retry={() => techsQ.refetch()} />
-              : <Bars items={asArray(techsQ.data).map((t: any) => ({ label: `${fullName(t)}${t.isAvailable === false ? ' (indispo.)' : ''}`, value: Number(t.openTickets || 0), color: colors.teal }))} />}
+            {techsQ.isLoading && !workloadItems.length ? <Loading />
+              : techsQ.isError && !workloadItems.length ? <ErrorBox error={techsQ.error} retry={() => techsQ.refetch()} />
+              : <Bars items={workloadItems} />}
           </Card>
         </View>
       </View>

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import fs from "fs";
 import path from "path";
-import { assessHealth } from "../src/health";
+import { assessHealth, buildHealthMetrics, normalizeMetricSources } from "../src/health";
 import { extractTextFromImage } from "../src/ocr";
 import { buildRepairReportPdf } from "../src/reportPdf";
 
@@ -31,6 +31,65 @@ describe("PC health score", () => {
     expect(r.warnings.join(" ")).toContain("Batterie en fin de vie");
     expect(r.warnings.join(" ")).toContain("Surchauffe");
     expect(r.recommendations.length).toBeGreaterThan(0);
+  });
+
+  it("CPU usage is scored only when present (>90: -15, >75: -8)", () => {
+    const base = { osUpdateStatus: "UP_TO_DATE" as const };
+    expect(assessHealth(base).score).toBe(100);
+    expect(assessHealth(base).scoredFactors).not.toContain("processeur");
+    const high = assessHealth({ ...base, cpuUsagePercent: 95 });
+    expect(high.score).toBe(85);
+    expect(high.warnings.join(" ")).toContain("Processeur saturé");
+    const warm = assessHealth({ ...base, cpuUsagePercent: 80 });
+    expect(warm.score).toBe(92);
+    expect(warm.warnings.join(" ")).toContain("Processeur très sollicité");
+    expect(assessHealth({ ...base, cpuUsagePercent: 40 }).score).toBe(100);
+  });
+
+  it("metric sources: value without source is MANUAL, missing is UNAVAILABLE", () => {
+    const sources = normalizeMetricSources({
+      cpuUsagePercent: 55,
+      ramTotalGb: 16, ramUsedGb: 8,
+      temperatureC: null,
+      osUpdateStatus: "UNKNOWN",
+      metricSources: { cpu: "DETECTED", temperature: "DETECTED", windowsUpdate: "DETECTED" },
+    });
+    expect(sources.cpu).toBe("DETECTED"); // claimed + real value: kept
+    expect(sources.ram).toBe("MANUAL"); // value, no source: never "detected"
+    expect(sources.temperature).toBe("UNAVAILABLE"); // claimed but no value
+    expect(sources.windowsUpdate).toBe("UNAVAILABLE"); // UNKNOWN status
+    expect(sources.disk).toBe("UNAVAILABLE");
+    expect(sources.battery).toBe("UNAVAILABLE");
+  });
+
+  it("metrics dashboard: computed percentages only, unavailable is null", () => {
+    const metrics = buildHealthMetrics({
+      cpuUsagePercent: 95,
+      ramTotalGb: 16, ramUsedGb: 12,
+      storageTotalGb: 512, storageFreeGb: 128,
+      batteryHealthPercent: 74,
+      temperatureC: null,
+      osUpdateStatus: "UNKNOWN",
+      metricSources: { cpu: "DETECTED" },
+    });
+    const byKey = new Map(metrics.map((m) => [m.key, m]));
+    expect(metrics.map((m) => m.key)).toEqual([
+      "cpuUsage", "ramUsage", "diskUsage", "batteryHealth", "temperature", "windowsUpdate",
+    ]);
+    expect(byKey.get("cpuUsage")).toMatchObject({
+      value: 95, unit: "%", status: "Critique", source: "DETECTED",
+      sourceLabel: "Détecté automatiquement",
+    });
+    expect(byKey.get("ramUsage")).toMatchObject({ value: 75, source: "MANUAL", sourceLabel: "Saisi manuellement" });
+    expect(byKey.get("diskUsage")!.value).toBe(75);
+    expect(byKey.get("batteryHealth")).toMatchObject({ value: 74, status: "À surveiller" });
+    expect(byKey.get("temperature")).toMatchObject({
+      value: null, status: "Non disponible", source: "UNAVAILABLE", sourceLabel: "Non disponible",
+    });
+    expect(byKey.get("windowsUpdate")).toMatchObject({ value: null, status: "Non disponible", source: "UNAVAILABLE" });
+    // RAM % is not computed from a partial pair.
+    const partial = buildHealthMetrics({ ramTotalGb: 16 });
+    expect(partial.find((m) => m.key === "ramUsage")!.value).toBeNull();
   });
 
   it("missing values are not scored or invented", () => {

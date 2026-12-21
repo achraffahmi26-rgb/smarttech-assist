@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { ZodError, ZodSchema } from "zod";
 import { prisma } from "./prisma";
 import { isOverdue } from "./priority";
+import { presentTimeline } from "./timeline";
 
 export function parseBody<T>(schema: ZodSchema<T>, req: Request, res: Response): T | null {
   const result = schema.safeParse(req.body ?? {});
@@ -121,5 +122,19 @@ export function asyncHandler(
 ) {
   return (req: Request, res: Response, next: (err?: unknown) => void): void => {
     fn(req, res).catch(next);
+  };
+}
+
+/** Ticket detail: computed fields + chronological audit timeline. */
+export function presentTicketDetail<
+  T extends {
+    status: string;
+    slaDueAt?: Date | null;
+    history?: Parameters<typeof presentTimeline>[0];
+  },
+>(ticket: T) {
+  return {
+    ...presentTicket(ticket),
+    timeline: presentTimeline(ticket.history ?? []),
   };
 }

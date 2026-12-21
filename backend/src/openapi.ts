@@ -105,7 +105,7 @@ export const openApiDocument = {
       },
     },
     "/api/tickets/{id}": {
-      get: { summary: "Détail ticket (catégorie, étudiant, technicien, appareil, pièces jointes, historique, messages, devis, rendez-vous, feedback)", parameters: idParam, responses: ok("Ticket") },
+      get: { summary: "Détail ticket (catégorie, étudiant, technicien, appareil, pièces jointes, historique, messages, devis, rendez-vous, feedback) + timeline chronologique d'audit [{id,action,label FR,detail,actor,createdAt}]", parameters: idParam, responses: ok("Ticket + timeline") },
     },
     "/api/tickets/{id}/status": {
       patch: {
@@ -174,25 +174,39 @@ export const openApiDocument = {
     },
     "/api/ai/diagnosis": {
       post: {
-        summary: "Diagnostic assisté: classification + recherche KB validée (honnête si aucun article)",
+        summary: "Diagnostic assisté: classification + solutions validées classées par probabilité estimée de réussite (honnête si aucun article), explication de confiance, sources, une question intelligente à la fois (arbre de décision)",
         requestBody: jsonBody({ problem: s }, ["problem"]),
-        responses: created("{ session, classification, confidence, article|null, questions, steps, message }"),
+        responses: created("{ session, classification, confidence, confidenceExplanation, article|null, solutions[{rank,articleId,title,slug,stepsList,successProbability,probabilityBasis,matchedKeywords,source,tried}], sources[{id,title,slug}], nextQuestion{id,text,options}|null, questions, steps, message, aiProvider }"),
+      },
+    },
+    "/api/ai/diagnosis/history": {
+      get: {
+        summary: "Historique de mes diagnostics (étudiant): sessions récentes avec article, ticket, statut, classification, confiance, solutions essayées",
+        responses: ok("[{ id, problem, status, classification, confidence, articleTitle, ticketId, ticketCode, triedCount, createdAt }]"),
       },
     },
     "/api/ai/diagnosis/{id}/answer": {
       post: {
-        summary: "Répondre / marquer résolu",
+        summary: "Répondre à la question en cours (questionId optionnel) / marquer résolu: recalcule classification, confiance expliquée, solutions classées et question suivante branchée sur la réponse",
         parameters: idParam,
-        requestBody: jsonBody({ answer: s, resolved: b }, ["answer"]),
-        responses: ok("Session"),
+        requestBody: jsonBody({ answer: s, resolved: b, questionId: s }, ["answer"]),
+        responses: ok("{ session, classification, confidence, confidenceExplanation, article, solutions, sources, nextQuestion|null, questions, steps, message }"),
+      },
+    },
+    "/api/ai/diagnosis/{id}/solution-result": {
+      post: {
+        summary: "Résultat de la solution essayée: RESOLVED clôt la session; FAILED passe à la solution validée suivante sans répéter les étapes déjà essayées (exhausted=true si plus aucune)",
+        parameters: idParam,
+        requestBody: jsonBody({ result: { type: "string", enum: ["RESOLVED", "FAILED"] } }, ["result"]),
+        responses: ok("{ session, exhausted, article|null, solutions, sources, message }"),
       },
     },
     "/api/ai/diagnosis/{id}/escalate": {
       post: {
-        summary: "Escalader en ticket avec rapport de diagnostic",
+        summary: "Escalader en ticket avec rapport complet: explication de confiance, sources, réponses, solutions essayées avec étapes et résultat",
         parameters: idParam,
         requestBody: jsonBody({ title: s, categoryId: i, deviceId: i, severity: i, academicUrgency: i, studyImpact: i, hasAlternative: b }),
-        responses: created("{ ticket }"),
+        responses: created("{ ticket + timeline }"),
       },
     },
     "/api/tickets/{id}/part-quotes": {
@@ -232,7 +246,12 @@ export const openApiDocument = {
     "/api/notifications/{id}/read": {
       patch: { summary: "Marquer comme lue", parameters: idParam, responses: ok("Notification") },
     },
-    "/api/dashboard": { get: { summary: "Statistiques selon le rôle", responses: ok("Stats") } },
+    "/api/dashboard": {
+      get: {
+        summary: "Tableau de bord décisionnel selon le rôle. Étudiant: ticketStatusCounts, nextAppointment, repairHistory, healthAlerts (score+alertes par appareil), importantNotifications. Technicien: urgentTickets, overdueTickets, todayPlanning, workloadDetail, performance{resolvedCount,avgResolutionHours,satisfactionAvg}. Admin: performance globale, slaCompliancePercent, technicianWorkload, statsByCategory. Champs historiques conservés.",
+        responses: ok("Agrégats selon le rôle"),
+      },
+    },
     "/api/admin/users": {
       get: { summary: "Utilisateurs (admin)", responses: ok("Liste") },
       post: {
@@ -272,14 +291,14 @@ export const openApiDocument = {
     },
     "/api/ai/ocr": {
       post: {
-        summary: "Analyser une capture d'écran (multipart file + problem optionnel): OCR local, classification, article validé, pré-remplissage ticket. Échec OCR explicite, jamais inventé.",
-        responses: ok("{ ocr{status,text,confidence,message}, classification, article|null, ticketPrefill }"),
+        summary: "Analyser une capture d'écran (multipart file + problem optionnel): OCR local, classification, solutions validées classées, explication de confiance, sources, question suivante, pré-remplissage ticket. Échec OCR explicite, jamais inventé.",
+        responses: ok("{ ocr{status,text,confidence,message}, classification, confidence, confidenceExplanation, article|null, solutions, sources, nextQuestion, ticketPrefill }"),
       },
     },
     "/api/ai/diagnosis/screenshot": {
       post: {
-        summary: "Diagnostic depuis une capture d'écran (multipart): OCR + session de diagnostic",
-        responses: created("{ session, ocr, classification, article|null, questions, ticketPrefill }"),
+        summary: "Diagnostic depuis une capture d'écran (multipart): OCR + session de diagnostic avec solutions classées persistées",
+        responses: created("{ session, steps, ocr, classification, confidence, confidenceExplanation, article|null, solutions, sources, nextQuestion, questions, ticketPrefill, aiProvider }"),
       },
     },
     "/api/incidents/available": {
@@ -298,16 +317,24 @@ export const openApiDocument = {
       delete: { summary: "Quitter l'incident (étudiant)", parameters: idParam, responses: ok("Groupe mis à jour") },
     },
     "/api/devices/{id}/health": {
-      get: { summary: "Historique santé du PC + dernier score + tendance (propriétaire/admin)", parameters: idParam, responses: ok("{ latest, trend, history }") },
+      get: { summary: "Historique santé du PC + dernier score + tendance (propriétaire/admin); chaque snapshot porte metrics[{key,label,value,unit,status,source,sourceLabel}] et metricSources", parameters: idParam, responses: ok("{ latest{...,metrics,metricSources}, trend, history[{...,metrics}] }") },
       post: {
-        summary: "Contrôle de santé avec consentement explicite (consent=true). Valeurs manuelles/détectées étiquetées par source; rien n'est inventé.",
+        summary: "Contrôle de santé avec consentement explicite (consent=true). cpuUsagePercent optionnel. metricSources par métrique (cpu|ram|disk|battery|temperature|windowsUpdate: DETECTED|MANUAL|UNAVAILABLE) validé côté serveur: sans valeur = UNAVAILABLE, valeur sans source = MANUAL, jamais inventé.",
         parameters: idParam,
         requestBody: jsonBody({
-          consent: b, storageTotalGb: n, storageFreeGb: n, ramTotalGb: n, ramUsedGb: n,
+          consent: b, cpuUsagePercent: i, storageTotalGb: n, storageFreeGb: n, ramTotalGb: n, ramUsedGb: n,
           batteryHealthPercent: i, batteryCycles: i, temperatureC: n,
-          osUpdateStatus: s, source: s,
+          osUpdateStatus: { type: "string", enum: ["UP_TO_DATE", "UPDATE_AVAILABLE", "OUTDATED", "UNKNOWN"] },
+          source: s,
+          metricSources: {
+            type: "object",
+            properties: {
+              cpu: s, ram: s, disk: s, battery: s, temperature: s, windowsUpdate: s,
+            },
+            description: "DETECTED | MANUAL | UNAVAILABLE par métrique",
+          },
         }, ["consent"]),
-        responses: created("Snapshot + score + warnings + recommendations"),
+        responses: created("Snapshot + score + label + warnings + recommendations + metrics + metricSources"),
       },
     },
     "/api/tickets/{id}/report.pdf": {

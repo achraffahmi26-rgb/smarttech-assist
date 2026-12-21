@@ -39,6 +39,12 @@ rendez-vous, santé du PC), espace technicien et tableau de bord administrateur.
 | *« Moi aussi, je suis concerné » sans ticket en double* | *Santé du PC : score, tendance, source des mesures* |
 | ![Rapport PDF](docs/screenshots/17-pdf-report.jpg) | ![Aperçu PDF](docs/screenshots/18-pdf-report-preview.jpg) |
 | *Ticket résolu : téléchargement du rapport PDF* | *Rapport de réparation PDF (main-d'œuvre 0 MAD)* |
+| ![Tableau de bord étudiant](docs/screenshots/19-student-dashboard.jpg) | ![Diagnostic classé](docs/screenshots/20-diagnostic-ranked.jpg) |
+| *Décisions étudiant : statuts, prochaine intervention, santé, notifications* | *Diagnostic multi-étapes : « Ça n'a pas marché » → solution suivante* |
+| ![Santé du PC dashboard](docs/screenshots/21-pc-health-dashboard.jpg) | ![Chronologie ticket](docs/screenshots/22-ticket-timeline.jpg) |
+| *Santé du PC : CPU/RAM/disque/batterie/température/Windows, source par mesure* | *Chronologie du ticket : qui a fait quoi, quand* |
+| ![Tableau de bord technicien](docs/screenshots/23-technician-dashboard.jpg) | |
+| *Décisions technicien : urgents, retards SLA, planning, charge, performance* | |
 
 ## Fonctionnalités
 
@@ -48,10 +54,19 @@ rendez-vous, santé du PC), espace technicien et tableau de bord administrateur.
 - Création et suivi de tickets (catégorie, gravité, urgence académique,
   impact, alternative, échéance, capture d'écran jointe), statuts en langage
   clair, messages avec le technicien, annulation motivée, évaluation.
-- **Assistant IA** conversationnel : classification logiciel / matériel /
-  connectivité, questions guidées, étapes issues uniquement d'articles
-  **validés**, source et confiance affichées, dictée vocale si supportée,
-  escalade en ticket avec rapport de diagnostic.
+- **Assistant IA** conversationnel **multi-étapes** : classification logiciel /
+  matériel / connectivité, **une question intelligente à la fois** (arbre de
+  décision selon le type de problème et les réponses), étapes issues
+  uniquement d'articles **validés**, **score de confiance avec explication**
+  (mots-clés, signaux de catégorie, réponses), **sources techniques
+  affichées** sur chaque suggestion, **solutions classées par probabilité de
+  réussite estimée** (estimation étiquetée, base affichée : correspondance,
+  cohérence de catégorie, résultats passés), dictée vocale si supportée.
+  **Chaîne de repli** : « Ça n'a pas marché » passe automatiquement à la
+  solution suivante **sans répéter les étapes déjà essayées** ; solutions
+  épuisées → escalade technicien avec rapport complet (réponses, sources,
+  solutions essayées et leurs étapes). **Historique des diagnostics** :
+  sessions passées, résultats et tickets liés.
 - **Diagnostic par capture d'écran** : l'étudiant joint une capture/photo
   d'erreur (assistant IA ou création de ticket), le serveur en lit le texte
   par **OCR local (tesseract.js)**, affiche le texte extrait et sa confiance,
@@ -62,20 +77,33 @@ rendez-vous, santé du PC), espace technicien et tableau de bord administrateur.
   collectif est détecté, l'étudiant se signale en un geste au lieu de créer un
   ticket en double. Compteur d'étudiants concernés, notifications à chaque
   mise à jour/résolution, possibilité de quitter le groupe.
-- **Santé du PC** (optionnel, avec consentement explicite) : stockage, RAM,
-  batterie (santé/cycles), température, mises à jour → score 0–100,
-  avertissements en langage simple, recommandations, historique et tendance.
-  Les valeurs sont saisies à la main et/ou détectées quand l'appareil les
-  expose réellement (quota de stockage web, RAM approximative) ; la source
-  est toujours étiquetée (manuel / détecté / mixte) et aucune valeur n'est
-  inventée. Aucun fichier personnel ni mot de passe n'est collecté.
+- **Santé du PC** (optionnel, avec consentement explicite) : **dashboard de
+  mesures** — utilisation CPU, RAM, disque, santé batterie, température,
+  Windows Update — score 0–100, avertissements en langage simple,
+  recommandations, historique et tendance. **Chaque mesure affiche sa
+  source** : détectée (uniquement ce que l'appareil/navigateur expose
+  réellement), saisie manuelle, ou **« Non disponible »**. Température,
+  santé batterie et Windows Update ne sont jamais affichés sans valeur
+  réelle ou saisie manuelle étiquetée ; aucune valeur d'exemple n'est
+  présentée comme une mesure. Aucun fichier personnel ni mot de passe
+  n'est collecté.
 - **Rapport de réparation PDF** téléchargeable depuis le ticket résolu :
   diagnostic, interventions, pièce remplacée, prix de la pièce,
   main-d'œuvre 0 MAD, accord de l'étudiant, dates, technicien, évaluation.
 - Rendez-vous sur créneaux disponibles, notifications in-app, centre d'aide
   recherchable, acceptation/refus de devis de pièce.
+- **Tableau de bord de décision** : résumé des statuts, prochaine
+  intervention, historique de réparations, alertes santé du PC,
+  notifications importantes.
+- **Chronologie du ticket** : demande enregistrée, problème identifié,
+  diagnostic, technicien assigné, prise en charge, devis envoyé (pièce ·
+  main-d'œuvre 0 MAD), acceptation explicite, réparation, rapport PDF —
+  chaque événement avec acteur et date/heure.
 
 ### Technicien
+- **Tableau de bord de décision** : tickets urgents, retards SLA, planning
+  du jour, charge de travail, performance personnelle (résolus, résolution
+  moyenne, satisfaction).
 - File de tickets triée par score de priorité et SLA, filtres
   (non assignés / mes tickets / urgents / en retard), recherche.
 - Prise en charge, statuts, notes/messages, rapport de diagnostic IA,
@@ -221,7 +249,7 @@ Ou manuellement : définissez `DATABASE_URL=mysql://…` et `JWT_SECRET` dans
 ## Tests
 
 ```bash
-cd backend && npm run typecheck && npm test   # 38 tests : priorité, diagnostic, Gemini, OCR, incidents, santé PC, PDF, API
+cd backend && npm run typecheck && npm test   # 52 tests : priorité, diagnostic classé/multi-étapes, Gemini, OCR, incidents, santé PC, PDF, chronologie, tableaux de bord, API
 cd mobile && npx tsc --noEmit && npx expo export --platform web
 ```
 

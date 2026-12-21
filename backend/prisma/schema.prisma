@@ -16,6 +16,9 @@
 //   DiagnosisSession.source  TEXT | SCREENSHOT
 //   DeviceHealthSnapshot.source MANUAL | DETECTED | MIXED
 //   DeviceHealthSnapshot.osUpdateStatus UP_TO_DATE | UPDATE_AVAILABLE | OUTDATED | UNKNOWN
+//   DiagnosisStep.kind       QUESTION | SOLUTION_ATTEMPT
+//   DiagnosisStep.outcome    RESOLVED | FAILED (solution attempts only)
+//   metricSourcesJson values DETECTED | MANUAL | UNAVAILABLE (per metric)
 
 generator client {
   provider = "prisma-client-js"
@@ -213,6 +216,9 @@ model DiagnosisSession {
   problem        String    @db.Text
   classification String    @default("AUTRE")
   confidence     Float     @default(0)
+  confidenceExplanation String @default("") @db.Text
+  solutionsJson  String    @default("[]") @db.Text // ranked validated solutions snapshot
+  currentSolutionIndex Int @default(0)
   articleId      Int?
   status         String    @default("ACTIVE")
   source         String    @default("TEXT")
@@ -234,6 +240,9 @@ model DiagnosisStep {
   sessionId Int
   question  String           @db.Text
   answer    String?          @db.Text
+  kind      String           @default("QUESTION") // QUESTION | SOLUTION_ATTEMPT
+  articleId Int?
+  outcome   String?          // RESOLVED | FAILED
   createdAt DateTime         @default(now())
   session   DiagnosisSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }
@@ -368,11 +377,13 @@ model DeviceHealthSnapshot {
   batteryHealthPercent Int?
   batteryCycles        Int?
   temperatureC         Float?
+  cpuUsagePercent      Int?
   osUpdateStatus       String        @default("UNKNOWN")
   source               String        @default("MANUAL")
   score                Int
   warnings             String        @default("[]") @db.Text
   recommendations      String        @default("[]") @db.Text
+  metricSourcesJson    String        @default("{}") @db.Text // per-metric DETECTED|MANUAL|UNAVAILABLE
   createdAt            DateTime      @default(now())
   device               StudentDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   student              User          @relation(fields: [studentId], references: [id], onDelete: Cascade)
