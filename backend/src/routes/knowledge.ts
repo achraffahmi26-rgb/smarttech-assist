@@ -4,6 +4,7 @@ import { prisma } from "../prisma";
 import { requireAuth, requireRole } from "../auth";
 import { addHistory, asyncHandler, notify, paramId, parseBody, presentTicket, slugify } from "../helpers";
 import { diagnose, kindForClassification } from "../diagnosis";
+import { enhanceWithGemini } from "../gemini";
 import {
   detectIncidentCandidates, ensureIncidentGroups, incidentGroupInclude,
   notifyIncidentStudents, presentIncidentGroup,
@@ -139,7 +140,8 @@ knowledgeRouter.delete(
   }),
 );
 
-// ---------- AI diagnosis (rule-based, honest about no match) ----------
+// ---------- AI diagnosis (rules first; optional Gemini enhancement
+// grounded in validated articles only, honest fallback without a key) ----------
 knowledgeRouter.post(
   "/ai/diagnosis",
   requireAuth,
@@ -149,6 +151,20 @@ knowledgeRouter.post(
     if (!body) return;
     const articles = await prisma.knowledgeArticle.findMany({ where: { status: "VALIDATED" } });
     const outcome = diagnose(body.problem, articles);
+    const enhancement = await enhanceWithGemini(body.problem, outcome, articles);
+    if (enhancement) {
+      outcome.message = enhancement.message;
+      outcome.questions = enhancement.questions;
+      // Gemini may surface a validated article the keywords missed; the
+      // steps shown still come from that article, never from the model.
+      if (!outcome.article && enhancement.articleSlug) {
+        const article = articles.find((a) => a.slug === enhancement.articleSlug);
+        if (article) {
+          outcome.article = article;
+          outcome.steps = article.steps.split("\n").map((s) => s.trim()).filter(Boolean);
+        }
+      }
+    }
     const session = await prisma.diagnosisSession.create({
       data: {
         studentId: req.user!.id,
@@ -177,6 +193,7 @@ knowledgeRouter.post(
       questions: outcome.questions,
       steps,
       message: outcome.message,
+      aiProvider: enhancement ? "gemini" : "rules",
     });
   }),
 );

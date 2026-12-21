@@ -98,6 +98,13 @@ devis de pièces et suivi complet des réparations.
   cache dans `uploads/ocr-cache`) : aucun service externe d'IA/OCR, aucune
   clé. Désactivable par `OCR_DISABLED=1` ; en cas d'échec, repli honnête sur
   la description manuelle.
+- **Diagnostic Gemini optionnel** : si `GEMINI_API_KEY` est défini côté
+  serveur (jamais commité, jamais envoyé au client), Gemini reformule le
+  diagnostic et pose des questions de suivi en s'appuyant **uniquement**
+  sur les articles validés de la base de connaissances ; les étapes
+  affichées viennent toujours de l'article validé. Sans clé, ou en cas
+  d'erreur/timeout/réponse non fondée, repli automatique et honnête sur
+  le diagnostic par règles. Modèle configurable par `GEMINI_MODEL`.
 - **Rapport PDF** généré côté serveur (pdfkit), accès réservé à l'étudiant
   propriétaire, au technicien assigné et à l'admin, uniquement après
   résolution.
@@ -171,7 +178,7 @@ Ou manuellement : définissez `DATABASE_URL=mysql://…` et `JWT_SECRET` dans
 ## Tests
 
 ```bash
-cd backend && npm run typecheck && npm test   # 32 tests : priorité, diagnostic, OCR, incidents, santé PC, PDF, API
+cd backend && npm run typecheck && npm test   # 38 tests : priorité, diagnostic, Gemini, OCR, incidents, santé PC, PDF, API
 cd mobile && npx tsc --noEmit && npx expo export --platform web
 ```
 
