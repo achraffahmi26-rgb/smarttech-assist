@@ -4,6 +4,7 @@ import swaggerUi from "swagger-ui-express";
 import { coreRouter } from "./routes/core";
 import { ticketsRouter } from "./routes/tickets";
 import { knowledgeRouter } from "./routes/knowledge";
+import { featuresRouter } from "./routes/features";
 import { openApiDocument } from "./openapi";
 
 export function createApp() {
@@ -20,6 +21,7 @@ export function createApp() {
   app.use("/api", coreRouter);
   app.use("/api", ticketsRouter);
   app.use("/api", knowledgeRouter);
+  app.use("/api", featuresRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Route introuvable." });

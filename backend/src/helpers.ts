@@ -59,9 +59,14 @@ export async function notify(
   title: string,
   body: string,
   relatedTicketId?: number,
+  relatedIncidentGroupId?: number,
 ): Promise<void> {
   await prisma.notification.create({
-    data: { userId, type, title, body, relatedTicketId: relatedTicketId ?? null },
+    data: {
+      userId, type, title, body,
+      relatedTicketId: relatedTicketId ?? null,
+      relatedIncidentGroupId: relatedIncidentGroupId ?? null,
+    },
   });
 }
 

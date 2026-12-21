@@ -13,6 +13,9 @@
 //   PartQuote.status         PENDING | ACCEPTED | REFUSED
 //   IncidentGroup.status     PROPOSED | VALIDATED | RESOLVED
 //   RemoteSession.status     REQUESTED | CONSENTED | ACTIVE | ENDED | REFUSED
+//   DiagnosisSession.source  TEXT | SCREENSHOT
+//   DeviceHealthSnapshot.source MANUAL | DETECTED | MIXED
+//   DeviceHealthSnapshot.osUpdateStatus UP_TO_DATE | UPDATE_AVAILABLE | OUTDATED | UNKNOWN
 
 generator client {
   provider = "prisma-client-js"
@@ -50,6 +53,8 @@ model User {
   partQuotes        PartQuote[]
   repairRecords     RepairRecord[]
   feedbacks         Feedback[]
+  incidentMemberships IncidentMember[]
+  healthSnapshots     DeviceHealthSnapshot[]
   studentRemoteSessions    RemoteSession[] @relation("RemoteStudent")
   technicianRemoteSessions RemoteSession[] @relation("RemoteTechnician")
 }
@@ -83,6 +88,7 @@ model StudentDevice {
   createdAt DateTime @default(now())
   student   User     @relation("StudentDevices", fields: [studentId], references: [id], onDelete: Cascade)
   tickets   Ticket[]
+  healthSnapshots DeviceHealthSnapshot[]
 }
 
 model Category {
@@ -209,6 +215,10 @@ model DiagnosisSession {
   confidence     Float     @default(0)
   articleId      Int?
   status         String    @default("ACTIVE")
+  source         String    @default("TEXT")
+  ocrText        String?
+  ocrConfidence  Float?
+  imageName      String?
   ticketId       Int?
   report         String    @default("")
   createdAt      DateTime  @default(now())
@@ -278,6 +288,7 @@ model Notification {
   body            String   @default("")
   isRead          Boolean  @default(false)
   relatedTicketId Int?
+  relatedIncidentGroupId Int?
   createdAt       DateTime @default(now())
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
@@ -302,6 +313,7 @@ model IncidentGroup {
   updatedAt  DateTime         @updatedAt
   category   Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   tickets    IncidentTicket[]
+  members    IncidentMember[]
 }
 
 model IncidentTicket {
@@ -326,4 +338,42 @@ model RemoteSession {
   ticket       Ticket    @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   technician   User      @relation("RemoteTechnician", fields: [technicianId], references: [id], onDelete: Cascade)
   student      User      @relation("RemoteStudent", fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+// "Moi aussi, je suis concerné" : lightweight link, NOT a duplicate ticket.
+model IncidentMember {
+  id        Int           @id @default(autoincrement())
+  groupId   Int
+  studentId Int
+  note      String        @default("")
+  createdAt DateTime      @default(now())
+  group     IncidentGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  student   User          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, studentId])
+}
+
+// Optional PC health snapshot, only with explicit student consent.
+// Values are manual entry and/or actually-readable detected values;
+// `source` labels which. No files or passwords are ever collected.
+model DeviceHealthSnapshot {
+  id                   Int           @id @default(autoincrement())
+  deviceId             Int
+  studentId            Int
+  consentAt            DateTime
+  storageTotalGb       Float?
+  storageFreeGb        Float?
+  ramTotalGb           Float?
+  ramUsedGb            Float?
+  batteryHealthPercent Int?
+  batteryCycles        Int?
+  temperatureC         Float?
+  osUpdateStatus       String        @default("UNKNOWN")
+  source               String        @default("MANUAL")
+  score                Int
+  warnings             String        @default("[]")
+  recommendations      String        @default("[]")
+  createdAt            DateTime      @default(now())
+  device               StudentDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  student              User          @relation(fields: [studentId], references: [id], onDelete: Cascade)
 }

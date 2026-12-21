@@ -164,3 +164,21 @@ HOME (student)                TICKET DETAIL                 AI ASSISTANT
 - [ ] My PC privacy note visible; no personal-file/password collection.
 - [ ] Wide web layout uses sidebar + constrained content, not stretched mobile.
 - [ ] Contrast and touch targets checked; status never conveyed by color alone.
+
+## Ajouts du 21/12/2026 (choix de Fahmi : 2, 3, 5, 6)
+
+- **Diagnostic par capture d'écran** : dans l'assistant IA et la création de
+  ticket, la capture est lue par OCR local ; le texte extrait et sa confiance
+  sont montrés à l'étudiant avant tout envoi. Capture illisible = message
+  honnête + description manuelle, jamais de contenu inventé.
+- **« Moi aussi, je suis concerné »** : bannière sur l'accueil quand un
+  incident collectif existe, écran « Problèmes collectifs » avec compteur de
+  concernés et bouton en un geste ; aucun ticket en double. Technicien/admin
+  voient le nombre et la liste des étudiants concernés.
+- **Santé du PC** dans « Mon PC » : score, barre, avertissements en langage
+  simple, recommandations, historique en mini-graphique et tendance.
+  Consentement explicite avant chaque contrôle ; source des mesures étiquetée
+  (manuel / détecté / mixte), aucune valeur inventée, aucun fichier collecté.
+- **Rapport de réparation PDF** : bouton de téléchargement sur le ticket
+  résolu (étudiant, technicien, admin), document aux couleurs de l'app avec
+  pièce, prix, accord et main-d'œuvre 0 MAD bien visibles.

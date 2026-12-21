@@ -13,6 +13,7 @@ import bcrypt from "bcryptjs";
 import { prisma } from "../src/prisma";
 import { createTicket } from "../src/ticketHelpers";
 import { slugify } from "../src/helpers";
+import { assessHealth } from "../src/health";
 
 const CATEGORIES = [
   { name: "Wi-Fi & réseau", slug: "wifi-reseau", kind: "CONNECTIVITY", icon: "wifi" },
@@ -214,6 +215,11 @@ async function main() {
     firstName: "Mehdi", lastName: "Tazi", role: "STUDENT",
     filiere: "IIR", yearLevel: 2, studentCode: "EMSI-2025-2210",
   });
+  const student3 = await upsertUser({
+    email: "student3@smarttech.local", password: "Student123!",
+    firstName: "Lina", lastName: "Berrada", role: "STUDENT",
+    filiere: "IIR - AI & DM", yearLevel: 3, studentCode: "EMSI-2024-3175",
+  });
 
   for (const a of ARTICLES) {
     await prisma.knowledgeArticle.upsert({
@@ -372,6 +378,49 @@ async function main() {
       },
     });
 
+    // 7. Resolved hardware repair with accepted quote (PDF report demo)
+    const batteryTicket = await createTicket({
+      studentId: student.id,
+      title: "[Démo] Batterie qui ne tient plus la charge",
+      description: "La batterie se vide en 40 minutes, capacité à 52 % de l'origine (rapport powercfg).",
+      categoryId: categories.get("batterie-charge")!,
+      deviceId,
+      severity: 3, academicUrgency: 2, studyImpact: 3, hasAlternative: true,
+    });
+    const batteryQuote = await prisma.partQuote.create({
+      data: {
+        ticketId: batteryTicket.id, technicianId: tech2.id,
+        partName: "Batterie 57 Wh d'origine",
+        description: "Batterie de remplacement 57 Wh. Diagnostic et main-d'œuvre gratuits : vous ne payez que la pièce, après votre accord.",
+        priceMad: 420, isEstimate: false, status: "ACCEPTED", decisionAt: new Date(),
+      },
+    });
+    void batteryQuote;
+    await prisma.repairRecord.create({
+      data: {
+        ticketId: batteryTicket.id, technicianId: tech2.id,
+        summary: "Batterie remplacée, calibrage effectué, autonomie vérifiée (5 h en usage bureautique).",
+        partReplaced: "Batterie 57 Wh d'origine",
+      },
+    });
+    await prisma.ticket.update({
+      where: { id: batteryTicket.id },
+      data: { status: "RESOLU", resolvedAt: new Date(), technicianId: tech2.id },
+    });
+    await prisma.feedback.create({
+      data: {
+        ticketId: batteryTicket.id, studentId: student.id, rating: 5,
+        comment: "Devis clair, prix respecté, PC récupéré le jour même.",
+      },
+    });
+    // Repair record for the resolved slowness ticket (software, 0 MAD report)
+    await prisma.repairRecord.create({
+      data: {
+        ticketId: slowTicket.id, technicianId: tech2.id,
+        summary: "Nettoyage système, désactivation des programmes au démarrage, mises à jour installées.",
+      },
+    });
+
     // Appointments
     await prisma.appointment.create({
       data: {
@@ -396,6 +445,66 @@ async function main() {
         body: "Diagnostic et main-d'œuvre gratuits pour votre PC personnel. Vous ne payez que la pièce de remplacement, après devis et accord explicite.",
       },
     });
+  }
+
+  // --- Features 2026-12-21 demo data (idempotent) ---
+  // Collective incident from the two demo Wi-Fi tickets + one "moi aussi".
+  const wifiTickets = await prisma.ticket.findMany({
+    where: { categoryId: categories.get("wifi-reseau")!, status: { in: ["NOUVEAU", "EN_COURS", "EN_ATTENTE_ETUDIANT", "EN_ATTENTE_APPROBATION"] } },
+    orderBy: { createdAt: "asc" },
+    take: 2,
+  });
+  if (wifiTickets.length >= 2) {
+    let group = await prisma.incidentGroup.findFirst({
+      where: { title: { startsWith: "[Démo] Incident collectif Wi-Fi" } },
+    });
+    if (!group) {
+      group = await prisma.incidentGroup.create({
+        data: {
+          title: "[Démo] Incident collectif Wi-Fi — déconnexions fréquentes",
+          categoryId: categories.get("wifi-reseau")!,
+          status: "VALIDATED",
+          tickets: { create: wifiTickets.map((t) => ({ ticketId: t.id })) },
+        },
+      });
+    }
+    await prisma.incidentMember.upsert({
+      where: { groupId_studentId: { groupId: group.id, studentId: student3.id } },
+      update: {},
+      create: { groupId: group.id, studentId: student3.id, note: "Même souci en salle de TP." },
+    });
+  }
+
+  // PC health snapshots (manual values, labelled as such) with a trend.
+  const saraDevice = await prisma.studentDevice.findFirst({ where: { studentId: student.id } });
+  if (saraDevice && (await prisma.deviceHealthSnapshot.count({ where: { deviceId: saraDevice.id } })) === 0) {
+    const snapshots = [
+      {
+        daysAgo: 30, storageTotalGb: 512, storageFreeGb: 38, ramTotalGb: 16, ramUsedGb: 13.5,
+        batteryHealthPercent: 74, batteryCycles: 812, temperatureC: 82,
+        osUpdateStatus: "UPDATE_AVAILABLE", source: "MANUAL",
+      },
+      {
+        daysAgo: 0, storageTotalGb: 512, storageFreeGb: 96, ramTotalGb: 16, ramUsedGb: 9.2,
+        batteryHealthPercent: 96, batteryCycles: 12, temperatureC: 64,
+        osUpdateStatus: "UP_TO_DATE", source: "MANUAL",
+      },
+    ];
+    for (const snap of snapshots) {
+      const { daysAgo, ...values } = snap;
+      const assessment = assessHealth(values);
+      const at = new Date(Date.now() - daysAgo * 24 * 3600_000);
+      await prisma.deviceHealthSnapshot.create({
+        data: {
+          deviceId: saraDevice.id, studentId: student.id, consentAt: at,
+          ...values,
+          score: assessment.score,
+          warnings: JSON.stringify(assessment.warnings),
+          recommendations: JSON.stringify(assessment.recommendations),
+          createdAt: at,
+        },
+      });
+    }
   }
 
   console.log("Seed terminé.");

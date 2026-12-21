@@ -33,6 +33,17 @@ export const ticketInclude = {
   appointments: { orderBy: { startsAt: "asc" as const } },
   feedback: true,
   remoteSessions: { orderBy: { createdAt: "asc" as const } },
+  incidents: {
+    include: {
+      group: {
+        include: {
+          category: true,
+          tickets: { include: { ticket: { select: { id: true, code: true, title: true, status: true, studentId: true } } } },
+          members: { select: { id: true, studentId: true, createdAt: true } },
+        },
+      },
+    },
+  },
 };
 
 export const ticketListInclude = {

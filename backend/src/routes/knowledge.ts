@@ -3,9 +3,12 @@ import { z } from "zod";
 import { prisma } from "../prisma";
 import { requireAuth, requireRole } from "../auth";
 import { addHistory, asyncHandler, notify, paramId, parseBody, presentTicket, slugify } from "../helpers";
-import { diagnose, kindForClassification, significantWords } from "../diagnosis";
+import { diagnose, kindForClassification } from "../diagnosis";
+import {
+  detectIncidentCandidates, ensureIncidentGroups, incidentGroupInclude,
+  notifyIncidentStudents, presentIncidentGroup,
+} from "../incidents";
 import { createTicket } from "../ticketHelpers";
-import { OPEN_STATUSES } from "../priority";
 
 export const knowledgeRouter = Router();
 
@@ -302,87 +305,22 @@ knowledgeRouter.post(
 );
 
 // ---------- Incident groups (collective incidents) ----------
-interface IncidentCandidate {
-  categoryId: number;
-  categoryName: string;
-  keywords: string[];
-  ticketIds: number[];
-  tickets: { id: number; code: string; title: string; createdAt: Date }[];
-}
-
-/** Group open tickets: same category, shared significant keywords, within 72h, >= 2. */
-async function detectIncidentCandidates(): Promise<IncidentCandidate[]> {
-  const since = new Date(Date.now() - 72 * 3600_000);
-  const tickets = await prisma.ticket.findMany({
-    where: { status: { in: [...OPEN_STATUSES] }, createdAt: { gte: since } },
-    include: { category: true },
-    orderBy: { createdAt: "asc" },
-  });
-  const byCategory = new Map<number, typeof tickets>();
-  for (const t of tickets) {
-    const list = byCategory.get(t.categoryId) ?? [];
-    list.push(t);
-    byCategory.set(t.categoryId, list);
-  }
-
-  const candidates: IncidentCandidate[] = [];
-  for (const [categoryId, list] of byCategory) {
-    if (list.length < 2) continue;
-    // Union-find over tickets sharing at least one significant keyword.
-    const parent = list.map((_, i) => i);
-    const find = (x: number): number => (parent[x] === x ? x : (parent[x] = find(parent[x])));
-    const words = list.map((t) => new Set(significantWords(`${t.title} ${t.description}`)));
-    const shared = new Map<string, Set<string>>();
-    for (let i = 0; i < list.length; i++) {
-      for (let j = i + 1; j < list.length; j++) {
-        const common = [...words[i]].filter((w) => words[j].has(w));
-        if (common.length > 0) {
-          parent[find(i)] = find(j);
-          const key = String(find(i));
-          const set = shared.get(key) ?? new Set<string>();
-          common.forEach((w) => set.add(w));
-          shared.set(key, set);
-        }
-      }
-    }
-    const groups = new Map<number, number[]>();
-    list.forEach((_, i) => {
-      const root = find(i);
-      groups.set(root, [...(groups.get(root) ?? []), i]);
-    });
-    for (const [root, indexes] of groups) {
-      if (indexes.length < 2) continue;
-      const groupTickets = indexes.map((i) => list[i]);
-      candidates.push({
-        categoryId,
-        categoryName: groupTickets[0].category.name,
-        keywords: [...(shared.get(String(root)) ?? new Set<string>())].slice(0, 6),
-        ticketIds: groupTickets.map((t) => t.id),
-        tickets: groupTickets.map((t) => ({
-          id: t.id, code: t.code, title: t.title, createdAt: t.createdAt,
-        })),
-      });
-    }
-  }
-  return candidates;
-}
-
 knowledgeRouter.get(
   "/incidents",
   requireAuth,
   requireRole("TECHNICIAN", "ADMIN"),
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req, res) => {
     const [candidates, groups] = await Promise.all([
       detectIncidentCandidates(),
       prisma.incidentGroup.findMany({
-        include: {
-          category: true,
-          tickets: { include: { ticket: { select: { id: true, code: true, title: true, status: true } } } },
-        },
+        include: incidentGroupInclude,
         orderBy: { createdAt: "desc" },
       }),
     ]);
-    res.json({ candidates, groups });
+    res.json({
+      candidates,
+      groups: groups.map((g) => presentIncidentGroup(g, req.user!)),
+    });
   }),
 );
 
@@ -391,30 +329,7 @@ knowledgeRouter.post(
   requireAuth,
   requireRole("TECHNICIAN", "ADMIN"),
   asyncHandler(async (req, res) => {
-    const candidates = await detectIncidentCandidates();
-    const created = [];
-    for (const candidate of candidates) {
-      // Skip if an open group already covers exactly these tickets.
-      const existing = await prisma.incidentGroup.findFirst({
-        where: {
-          status: { in: ["PROPOSED", "VALIDATED"] },
-          tickets: { some: { ticketId: { in: candidate.ticketIds } } },
-        },
-        include: { tickets: true },
-      });
-      const existingIds = existing?.tickets.map((t) => t.ticketId).sort().join(",");
-      if (existing && existingIds === [...candidate.ticketIds].sort().join(",")) continue;
-      const group = await prisma.incidentGroup.create({
-        data: {
-          title: `Incident collectif possible — ${candidate.categoryName} (${candidate.keywords.join(", ") || "tickets similaires"})`,
-          categoryId: candidate.categoryId,
-          status: "PROPOSED",
-          tickets: { create: candidate.ticketIds.map((ticketId) => ({ ticketId })) },
-        },
-        include: { category: true, tickets: { include: { ticket: true } } },
-      });
-      created.push(group);
-    }
+    const { created, candidates } = await ensureIncidentGroups();
     if (created.length > 0) {
       const admins = await prisma.user.findMany({ where: { role: "ADMIN", isActive: true } });
       for (const admin of admins) {
@@ -424,7 +339,10 @@ knowledgeRouter.post(
         }
       }
     }
-    res.status(201).json({ created, candidates });
+    res.status(201).json({
+      created: created.map((g) => presentIncidentGroup(g, req.user!)),
+      candidates,
+    });
   }),
 );
 
@@ -447,8 +365,20 @@ knowledgeRouter.patch(
     const group = await prisma.incidentGroup.update({
       where: { id },
       data: { status: body.status },
-      include: { category: true, tickets: { include: { ticket: true } } },
+      include: incidentGroupInclude,
     });
-    res.json(group);
+    // Every affected student (ticket owners + "moi aussi" members) is told.
+    await notifyIncidentStudents(
+      id,
+      body.status === "RESOLVED" ? "INCIDENT_RESOLVED" : "INCIDENT_UPDATE",
+      body.status === "RESOLVED"
+        ? "Incident collectif résolu"
+        : "Mise à jour de l'incident collectif",
+      body.status === "RESOLVED"
+        ? `« ${group.title} » est résolu. Si votre PC a toujours le problème, créez un ticket (gratuit).`
+        : `« ${group.title} » est passé au statut ${body.status}.`,
+      req.user!.id,
+    );
+    res.json(presentIncidentGroup(group, req.user!));
   }),
 );

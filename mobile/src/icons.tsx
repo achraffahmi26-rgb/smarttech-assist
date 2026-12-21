@@ -4,7 +4,8 @@ import {
   Clock, Cpu, FileText, Globe, Home, Image as ImageIcon, Inbox, Laptop, Layers, LayoutDashboard,
   Lock, LogOut, MessageCircle, Mic, Monitor, Paperclip, Pencil, Plus, RefreshCw, Search, Send,
   Settings, ShieldCheck, Sparkles, Star, Ticket, Trash2, User, Users, Wifi, Wrench, X, Zap,
-  BarChart3, CircleHelp, Eye, Phone, SlidersHorizontal,
+  BarChart3, CircleHelp, Eye, Phone, SlidersHorizontal, Activity, BatteryMedium, Download,
+  HeartPulse, ScanText, Thermometer, UserPlus, UsersRound,
 } from 'lucide-react-native';
 
 const MAP: Record<string, any> = {
@@ -17,6 +18,8 @@ const MAP: Record<string, any> = {
   'log-out': LogOut, trash: Trash2, pencil: Pencil, refresh: RefreshCw, zap: Zap, file: FileText,
   globe: Globe, lock: Lock, eye: Eye, cpu: Cpu, wifi: Wifi, inbox: Inbox, chart: BarChart3,
   phone: Phone, sliders: SlidersHorizontal, 'file-tray-outline': Inbox,
+  activity: Activity, battery: BatteryMedium, download: Download, 'heart-pulse': HeartPulse,
+  scan: ScanText, thermometer: Thermometer, 'user-plus': UserPlus, 'users-round': UsersRound,
 };
 
 export function Icon({ name, size = 20, color = '#0B3048', fill }: { name: string; size?: number; color?: string; fill?: string }) {

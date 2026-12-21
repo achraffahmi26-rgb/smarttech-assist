@@ -27,8 +27,12 @@ devis de pièces et suivi complet des réparations.
 | *Profil, Mon PC, préférences* | *Espace technicien : urgences et retards* |
 | ![File technicien](docs/screenshots/10-technician-queue.jpg) | ![Vue d'ensemble admin](docs/screenshots/11-admin-dashboard.jpg) |
 | *File triée par priorité et délai SLA* | *Admin : KPI, statuts, volume, charge* |
-| ![Incidents similaires](docs/screenshots/12-admin-incidents.jpg) | |
-| *Incidents similaires regroupés* | |
+| ![Incidents similaires](docs/screenshots/12-admin-incidents.jpg) | ![Diagnostic par capture](docs/screenshots/14-screenshot-diagnosis.jpg) |
+| *Incidents similaires regroupés* | *Diagnostic par capture : texte lu par OCR, source validée* |
+| ![Moi aussi](docs/screenshots/15-incident-moi-aussi.jpg) | ![Santé du PC](docs/screenshots/16-pc-health.jpg) |
+| *« Moi aussi, je suis concerné » sans ticket en double* | *Santé du PC : score, tendance, source des mesures* |
+| ![Rapport PDF](docs/screenshots/17-pdf-report.jpg) | ![Aperçu PDF](docs/screenshots/18-pdf-report-preview.jpg) |
+| *Ticket résolu : téléchargement du rapport PDF* | *Rapport de réparation PDF (main-d'œuvre 0 MAD)* |
 
 ## Fonctionnalités
 
@@ -41,7 +45,27 @@ devis de pièces et suivi complet des réparations.
 - **Assistant IA** conversationnel : classification logiciel / matériel /
   connectivité, questions guidées, étapes issues uniquement d'articles
   **validés**, source et confiance affichées, dictée vocale si supportée,
-  capture d'écran jointe, escalade en ticket avec rapport de diagnostic.
+  escalade en ticket avec rapport de diagnostic.
+- **Diagnostic par capture d'écran** : l'étudiant joint une capture/photo
+  d'erreur (assistant IA ou création de ticket), le serveur en lit le texte
+  par **OCR local (tesseract.js)**, affiche le texte extrait et sa confiance,
+  classe le problème, cherche une solution validée et pré-remplit le ticket.
+  Si la capture est illisible, l'application le dit clairement et retombe sur
+  la description manuelle — elle n'invente jamais le contenu de l'image.
+- **« Moi aussi, je suis concerné »** (أنا متضرر حتى أنا) : quand un incident
+  collectif est détecté, l'étudiant se signale en un geste au lieu de créer un
+  ticket en double. Compteur d'étudiants concernés, notifications à chaque
+  mise à jour/résolution, possibilité de quitter le groupe.
+- **Santé du PC** (optionnel, avec consentement explicite) : stockage, RAM,
+  batterie (santé/cycles), température, mises à jour → score 0–100,
+  avertissements en langage simple, recommandations, historique et tendance.
+  Les valeurs sont saisies à la main et/ou détectées quand l'appareil les
+  expose réellement (quota de stockage web, RAM approximative) ; la source
+  est toujours étiquetée (manuel / détecté / mixte) et aucune valeur n'est
+  inventée. Aucun fichier personnel ni mot de passe n'est collecté.
+- **Rapport de réparation PDF** téléchargeable depuis le ticket résolu :
+  diagnostic, interventions, pièce remplacée, prix de la pièce,
+  main-d'œuvre 0 MAD, accord de l'étudiant, dates, technicien, évaluation.
 - Rendez-vous sur créneaux disponibles, notifications in-app, centre d'aide
   recherchable, acceptation/refus de devis de pièce.
 
@@ -52,6 +76,9 @@ devis de pièces et suivi complet des réparations.
   devis de pièce, enregistrement de réparation (bloqué sans devis accepté),
   demande d'assistance à distance avec consentement, planning,
   contribution à la base de connaissances.
+- Incidents collectifs : nombre d'étudiants concernés, liste des concernés
+  (« moi aussi » inclus), confirmation/résolution du groupe avec notification
+  automatique de tous les étudiants concernés.
 
 ### Administrateur
 - KPI (tickets ouverts, résolution moyenne, résolution IA %, satisfaction,
@@ -64,7 +91,16 @@ devis de pièces et suivi complet des réparations.
   25 %, gravité 20 %, absence d'alternative 15 %, niveau académique 10 %,
   avec justification lisible et délais SLA par niveau.
 - **Affectation intelligente** : spécialité, disponibilité, charge de travail.
-- **Incidents similaires** : même catégorie + mots-clés partagés sous 72 h.
+- **Incidents similaires** : même catégorie + mots-clés partagés sous 72 h,
+  groupes persistés, adhésion « moi aussi » sans ticket en double
+  (double adhésion refusée, sortie possible), notifications aux concernés.
+- **OCR local** (tesseract.js, modèle anglais téléchargé une fois puis mis en
+  cache dans `uploads/ocr-cache`) : aucun service externe d'IA/OCR, aucune
+  clé. Désactivable par `OCR_DISABLED=1` ; en cas d'échec, repli honnête sur
+  la description manuelle.
+- **Rapport PDF** généré côté serveur (pdfkit), accès réservé à l'étudiant
+  propriétaire, au technicien assigné et à l'admin, uniquement après
+  résolution.
 - Notifications in-app à chaque événement ; interface FCM documentée
   (push réel nécessite des identifiants Firebase, non fournis).
 - Assistance à distance : demande + consentement explicite et révocable +
@@ -135,7 +171,7 @@ Ou manuellement : définissez `DATABASE_URL=mysql://…` et `JWT_SECRET` dans
 ## Tests
 
 ```bash
-cd backend && npm run typecheck && npm test   # 22 tests : priorité, diagnostic, API
+cd backend && npm run typecheck && npm test   # 32 tests : priorité, diagnostic, OCR, incidents, santé PC, PDF, API
 cd mobile && npx tsc --noEmit && npx expo export --platform web
 ```
 

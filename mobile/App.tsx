@@ -13,7 +13,7 @@ import { Icon } from './src/icons';
 import { Avatar, Nav, fullName } from './src/components';
 import {
   AiScreen, AppointmentsScreen, ArticleScreen, AuthScreen, CreateTicketScreen, HelpScreen,
-  HomeScreen, MyPcScreen, NotificationsScreen, ProfileScreen, TicketDetailScreen, TicketsScreen,
+  HomeScreen, MyPcScreen, NotificationsScreen, ProfileScreen, StudentIncidentsScreen, TicketDetailScreen, TicketsScreen,
 } from './src/screens';
 import {
   AdminDashboard, AdminSettings, AdminUsers, IncidentsScreen, KnowledgeScreen, TechDashboard, TechTickets,
@@ -55,6 +55,7 @@ const STACK: Record<string, (nav: Nav, params: any) => React.ReactNode> = {
   mypc: (n) => <MyPcScreen nav={n} />,
   notifications: (n) => <NotificationsScreen nav={n} />,
   knowledge: (n) => <KnowledgeScreen nav={n} />,
+  incidents: (n) => <StudentIncidentsScreen nav={n} />,
 };
 
 function Shell() {

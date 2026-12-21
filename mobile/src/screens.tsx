@@ -91,6 +91,8 @@ export function HomeScreen({ nav }: { nav: Nav }) {
   const [q, setQ] = useState('');
   const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
   const notifQ = useQuery({ queryKey: ['notifications'], queryFn: () => api.notifications() });
+  const incidentsQ = useQuery({ queryKey: ['incidents-available'], queryFn: () => api.incidentsAvailable() });
+  const incident = asArray(incidentsQ.data)[0];
   const tickets = asArray(ticketsQ.data);
   const unread = asArray(notifQ.data).filter((n: any) => !n.readAt && !n.isRead).length;
   const latest = tickets[0];
@@ -153,6 +155,17 @@ export function HomeScreen({ nav }: { nav: Nav }) {
           <Icon name="alert-circle" size={22} color={colors.orange} />
           <Text style={{ flex: 1, color: '#7A4A08' }}>
             <Text style={{ fontWeight: '800' }}>Un devis de pièce attend votre décision.</Text> Aucune pièce ne sera remplacée sans votre accord explicite.
+          </Text>
+          <Icon name="chevron-right" size={20} color={colors.orange} />
+        </Pressable>
+      )}
+
+      {incident && (
+        <Pressable onPress={() => nav.go('incidents')} style={{ backgroundColor: colors.orangeSoft, borderWidth: 1, borderColor: '#F0D9A8', borderRadius: 20, padding: 16, marginBottom: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+          <Icon name="users-round" size={24} color={colors.orange} />
+          <Text style={{ flex: 1, color: '#7A4A08', lineHeight: 20 }}>
+            <Text style={{ fontWeight: '800' }}>{incident.affectedCount} étudiant(s) concernés</Text> par un problème similaire au vôtre ?
+            Signalez-vous en un geste, sans ticket en double.
           </Text>
           <Icon name="chevron-right" size={20} color={colors.orange} />
         </Pressable>
@@ -238,6 +251,20 @@ export function CreateTicketScreen({ nav }: { nav: Nav }) {
   const [image, setImage] = useState<any>(null);
   const [result, setResult] = useState<any>(null);
   const [warn, setWarn] = useState('');
+  const [ocr, setOcr] = useState<any>(null);
+  const analyze = useMutation({
+    mutationFn: () => api.analyzeScreenshot(image, description),
+    onSuccess: (d: any) => {
+      setOcr(d);
+      if (d.ocr?.status === 'OK') {
+        if (!title.trim() && d.ticketPrefill?.title) setTitle(d.ticketPrefill.title);
+        if (d.ticketPrefill?.description) setDescription(d.ticketPrefill.description);
+        const kind = d.ticketPrefill?.kind;
+        const match = asArray(catsQ.data).find((c: any) => c.kind === kind);
+        if (match && !categoryId) setCategoryId(match.id);
+      }
+    },
+  });
 
   const pick = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
@@ -306,6 +333,23 @@ export function CreateTicketScreen({ nav }: { nav: Nav }) {
         <Field label="Échéance (optionnel, AAAA-MM-JJ)" value={deadline} onChangeText={setDeadline} placeholder="2026-12-30" />
         <Btn label={image ? `Capture jointe : ${image.fileName || 'image'}` : 'Joindre une capture d’écran'} variant="ghost" icon="image" onPress={pick} />
         {image ? <Image source={{ uri: image.uri }} style={{ width: '100%', height: 180, borderRadius: 12, marginTop: 12 }} resizeMode="cover" /> : null}
+        {image ? (
+          <View style={{ marginTop: 12 }}>
+            <Btn label="Analyser la capture (lire le texte d’erreur)" variant="accent" icon="scan" loading={analyze.isPending} onPress={() => analyze.mutate()} />
+            {analyze.isError ? <ErrorBox error={analyze.error} /> : null}
+            {ocr?.ocr?.status === 'OK' ? (
+              <View style={{ marginTop: 12, backgroundColor: colors.tealSoft, borderRadius: 14, padding: 14 }}>
+                <Text style={{ color: colors.teal, fontWeight: '800', fontSize: 12, letterSpacing: 0.5 }}>
+                  TEXTE LU DANS LA CAPTURE · CONFIANCE {ocr.ocr.confidence} %
+                </Text>
+                <Text style={{ color: colors.text, marginTop: 6, lineHeight: 20 }}>{ocr.ocr.text}</Text>
+                {ocr.article ? <Text style={[styles.muted, { marginTop: 8 }]}>Solution validée proche : {ocr.article.title} — le ticket est pré-rempli, vérifiez avant d’envoyer.</Text> : null}
+              </View>
+            ) : ocr ? (
+              <Text style={{ color: colors.orange, marginTop: 10, lineHeight: 20 }}>{ocr.ocr.message}</Text>
+            ) : null}
+          </View>
+        ) : null}
         <View style={{ height: 16 }} />
         <Btn label="Envoyer ma demande" icon="send" loading={mut.isPending} disabled={!title.trim() || !description.trim() || !categoryId} onPress={() => mut.mutate()} />
       </Card>
@@ -335,6 +379,10 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
   const [notice, setNotice] = useState('');
   const refresh = () => { qc.invalidateQueries({ queryKey: ['ticket', id] }); invalidate(qc, ['tickets', 'dashboard', 'notifications']); };
   const act = useMutation({ mutationFn: (fn: () => Promise<any>) => fn(), onSuccess: () => { setConfirm(null); setNotice('Action enregistrée ✓'); refresh(); } });
+  const pdf = useMutation({
+    mutationFn: () => api.downloadReportPdf(id, q.data?.code || (q.data as any)?.ticket?.code),
+    onSuccess: (name: string) => setNotice(`Rapport PDF téléchargé : ${name}`),
+  });
 
   if (q.isLoading) return <Screen title="Ticket" nav={nav}><Loading /></Screen>;
   if (q.isError) return <Screen title="Ticket" nav={nav}><ErrorBox error={q.error} retry={() => q.refetch()} /></Screen>;
@@ -376,6 +424,50 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
           </View>
         )}
       </Card>
+
+      {(t.incidents || []).map((link: any) => {
+        const g = link.group || link;
+        const affected = new Set([
+          ...(g.tickets || []).map((x: any) => x.ticket?.studentId),
+          ...(g.members || []).map((m: any) => m.studentId),
+        ].filter(Boolean)).size;
+        return (
+          <Card key={g.id} style={{ marginTop: 16, borderLeftWidth: 4, borderLeftColor: colors.orange }}>
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+              <Icon name="users-round" size={22} color={colors.orange} />
+              <Text style={{ flex: 1, fontWeight: '800', color: colors.navy }}>{g.title}</Text>
+              <Badge label={`${affected} concerné(s)`} color={colors.orange} bg={colors.orangeSoft} />
+            </View>
+            <Text style={[styles.muted, { marginTop: 8, lineHeight: 20 }]}>
+              Ce ticket fait partie d’un incident collectif : d’autres étudiants ont le même problème et se sont signalés sans créer de ticket en double.
+            </Text>
+          </Card>
+        );
+      })}
+
+      {(t.repairs || []).length > 0 && (
+        <Card style={{ marginTop: 16 }}>
+          <Text style={styles.h2}>Réparations effectuées</Text>
+          {(t.repairs || []).map((r: any) => (
+            <View key={r.id} style={{ marginTop: 10 }}>
+              <Text style={{ color: colors.text, lineHeight: 20 }}>{r.summary}</Text>
+              {r.partReplaced ? <Text style={styles.muted}>Pièce remplacée : {r.partReplaced} · main-d’œuvre 0 MAD</Text> : null}
+              <Text style={[styles.muted, { fontSize: 12 }]}>{fmtDate(r.createdAt)}</Text>
+            </View>
+          ))}
+        </Card>
+      )}
+
+      {['RESOLU', 'CLOTURE'].includes(t.status) && (
+        <View style={{ marginTop: 16 }}>
+          {pdf.isError ? <ErrorBox error={pdf.error} /> : null}
+          <Btn label="Télécharger le rapport de réparation (PDF)" icon="download" variant="accent"
+            loading={pdf.isPending} onPress={() => pdf.mutate()} />
+          <Text style={[styles.muted, { fontSize: 12, marginTop: 6, textAlign: 'center' }]}>
+            Diagnostic, pièce éventuelle, accord et coûts : main-d’œuvre toujours 0 MAD.
+          </Text>
+        </View>
+      )}
 
       {quotes.map((quoteItem: any) => {
         const pending = ['PENDING', 'EN_ATTENTE'].includes(String(quoteItem.status || '').toUpperCase());
@@ -551,7 +643,7 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
 }
 
 /* ---------------- ASSISTANT IA ---------------- */
-interface AiMsg { from: 'user' | 'ai'; text: string; article?: any; confidence?: number; classification?: string; steps?: string[]; questions?: string[] }
+interface AiMsg { from: 'user' | 'ai'; text: string; article?: any; confidence?: number; classification?: string; steps?: string[]; questions?: string[]; ocr?: any }
 export function AiScreen({ nav }: { nav: Nav }) {
   const qc = useQueryClient();
   const [msgs, setMsgs] = useState<AiMsg[]>([{ from: 'ai', text: 'Bonjour ! Décrivez le problème de votre PC (ou joignez une capture). Je vous guide étape par étape, gratuitement.' }]);
@@ -565,14 +657,14 @@ export function AiScreen({ nav }: { nav: Nav }) {
   const push = (m: AiMsg) => setMsgs((prev) => [...prev, m]);
 
   const start = useMutation({
-    mutationFn: (problem: string) => api.aiDiagnosis(problem),
+    mutationFn: (problem: string) => (image ? api.aiDiagnosisScreenshot(image, problem) : api.aiDiagnosis(problem)),
     onSuccess: (d: any) => {
       setSessionId(d.session?.id || d.id);
       push({
         from: 'ai',
         text: d.message || 'Voici ce que je propose.',
-        article: d.article, confidence: d.session?.confidence, classification: d.session?.classification,
-        steps: d.article?.stepsList || [], questions: d.questions || [],
+        article: d.article, confidence: d.session?.confidence ?? d.confidence, classification: d.session?.classification ?? d.classification,
+        steps: d.article?.stepsList || [], questions: d.questions || [], ocr: d.ocr,
       });
     },
     onError: (e: any) => push({ from: 'ai', text: `Je n’ai pas pu analyser (${e.message}). Vous pouvez créer un ticket directement : un technicien prendra le relais.` }),
@@ -609,10 +701,10 @@ export function AiScreen({ nav }: { nav: Nav }) {
 
   const send = (text?: string) => {
     const problem = (text ?? input).trim();
-    if (!problem) return;
-    push({ from: 'user', text: image && !sessionId ? `${problem}\n📎 Capture jointe : ${image.fileName || 'image'}` : problem });
+    if (!problem && !(image && !sessionId)) return;
+    push({ from: 'user', text: image && !sessionId ? `${problem || 'Analyse cette capture'} 📎 ${image.fileName || 'image'}` : problem });
     setInput('');
-    if (!sessionId) start.mutate(image ? `${problem} (capture d’écran jointe : ${image.fileName || 'image'})` : problem);
+    if (!sessionId) start.mutate(problem);
     else answer.mutate(problem);
   };
   const pick = async () => {
@@ -657,6 +749,16 @@ export function AiScreen({ nav }: { nav: Nav }) {
                 </Text>
               ) : null}
               {m.classification ? <Text style={{ color: colors.muted, fontSize: 12, marginTop: 4 }}>Classification : {String(m.classification)}</Text> : null}
+              {m.ocr?.status === 'OK' ? (
+                <View style={{ marginTop: 12, backgroundColor: colors.tealSoft, borderRadius: 14, padding: 12 }}>
+                  <Text style={{ color: colors.teal, fontWeight: '800', fontSize: 11, letterSpacing: 0.5 }}>
+                    TEXTE LU DANS VOTRE CAPTURE · CONFIANCE {m.ocr.confidence} %
+                  </Text>
+                  <Text style={{ color: colors.text, marginTop: 6, lineHeight: 20 }}>{m.ocr.text}</Text>
+                </View>
+              ) : m.ocr ? (
+                <Text style={{ color: colors.orange, marginTop: 10, lineHeight: 20 }}>{m.ocr.message}</Text>
+              ) : null}
               {m.article ? (
                 <Pressable onPress={() => nav.go('article', { article: m.article })} style={{ marginTop: 12, backgroundColor: colors.greenSoft, borderRadius: 14, padding: 12 }}>
                   <Text style={{ color: colors.green, fontWeight: '800', fontSize: 13 }}>✓ Solution validée par un technicien</Text>
@@ -729,7 +831,7 @@ export function AiScreen({ nav }: { nav: Nav }) {
           {image ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 }}>
               <Image source={{ uri: image.uri }} style={{ width: 44, height: 44, borderRadius: 8 }} />
-              <Text style={[styles.muted, { flex: 1 }]} numberOfLines={1}>{image.fileName || 'Capture jointe'} — envoyée au technicien si transfert</Text>
+              <Text style={[styles.muted, { flex: 1 }]} numberOfLines={1}>{image.fileName || 'Capture jointe'} — appuyez sur envoyer : je lis le texte d’erreur, puis je cherche une solution validée</Text>
               <Pressable onPress={() => setImage(null)}><Icon name="x" size={18} color={colors.muted} /></Pressable>
             </View>
           ) : null}
@@ -741,8 +843,8 @@ export function AiScreen({ nav }: { nav: Nav }) {
               placeholderTextColor="#8A979E" multiline
               style={{ flex: 1, paddingHorizontal: 6, paddingVertical: 10, fontSize: 15, color: colors.text, maxHeight: 110 }}
               onSubmitEditing={() => send()} />
-            <Pressable onPress={() => send()} disabled={!input.trim() || busy} accessibilityLabel="Envoyer"
-              style={{ backgroundColor: colors.navy, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', opacity: input.trim() ? 1 : 0.55 }}>
+            <Pressable onPress={() => send()} disabled={(!input.trim() && !image) || busy} accessibilityLabel="Envoyer"
+              style={{ backgroundColor: colors.navy, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', opacity: input.trim() || image ? 1 : 0.55 }}>
               <Icon name="send" size={18} color="#fff" />
             </Pressable>
           </View>
@@ -970,6 +1072,148 @@ export function ArticleScreen({ nav, params }: { nav: Nav; params: any }) {
 }
 
 /* ---------------- MON PC ---------------- */
+
+/* ---------------- SANTÉ DU PC ---------------- */
+const OS_STATUS = [
+  { key: 'UP_TO_DATE', label: 'À jour' },
+  { key: 'UPDATE_AVAILABLE', label: 'Mise à jour dispo' },
+  { key: 'OUTDATED', label: 'Pas à jour' },
+  { key: 'UNKNOWN', label: 'Je ne sais pas' },
+];
+function scoreColor(score: number) {
+  return score >= 85 ? colors.green : score >= 70 ? colors.teal : score >= 50 ? colors.orange : colors.red;
+}
+function HealthSection({ device }: { device: any }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['health', device.id], queryFn: () => api.deviceHealth(device.id) });
+  const [open, setOpen] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [detectedNote, setDetectedNote] = useState('');
+  const [form, setForm] = useState<any>({
+    storageTotalGb: '', storageFreeGb: '', ramTotalGb: '', ramUsedGb: '',
+    batteryHealthPercent: '', batteryCycles: '', temperatureC: '', osUpdateStatus: 'UNKNOWN', source: 'MANUAL',
+  });
+  const save = useMutation({
+    mutationFn: () => {
+      const num = (v: string) => (v === '' || v == null ? undefined : Number(String(v).replace(',', '.')));
+      return api.createHealthSnapshot(device.id, {
+        consent: true, source: form.source, osUpdateStatus: form.osUpdateStatus,
+        storageTotalGb: num(form.storageTotalGb), storageFreeGb: num(form.storageFreeGb),
+        ramTotalGb: num(form.ramTotalGb), ramUsedGb: num(form.ramUsedGb),
+        batteryHealthPercent: num(form.batteryHealthPercent), batteryCycles: num(form.batteryCycles),
+        temperatureC: num(form.temperatureC),
+      });
+    },
+    onSuccess: () => { setOpen(false); setConsent(false); qc.invalidateQueries({ queryKey: ['health', device.id] }); },
+  });
+  const detect = async () => {
+    // Only what the browser actually exposes; everything else stays manual.
+    const found: string[] = [];
+    const next = { ...form };
+    try {
+      const storage = (globalThis as any).navigator?.storage;
+      if (storage?.estimate) {
+        const est = await storage.estimate();
+        if (est?.quota) {
+          next.storageTotalGb = String(Math.round(est.quota / 1e9));
+          next.storageFreeGb = String(Math.max(0, Math.round((est.quota - (est.usage || 0)) / 1e9)));
+          found.push('stockage du navigateur (quota web, pas tout le disque)');
+        }
+      }
+      const mem = (globalThis as any).navigator?.deviceMemory;
+      if (mem) { next.ramTotalGb = String(mem); found.push('RAM approximative'); }
+      const battery = await (globalThis as any).navigator?.getBattery?.().catch(() => null);
+      if (battery?.level != null) found.push(`niveau de batterie actuel ${Math.round(battery.level * 100)} % (pas la santé)`);
+    } catch { /* détection optionnelle */ }
+    if (found.length) {
+      next.source = 'MIXED';
+      setForm(next);
+      setDetectedNote(`Détecté : ${found.join(', ')}. Vérifiez et complétez le reste à la main — rien n’est inventé.`);
+    } else {
+      setDetectedNote('Rien de lisible sur cet appareil/navigateur (normal en Expo Go) : saisissez les valeurs à la main, elles seront étiquetées « manuel ».');
+    }
+  };
+  const latest = q.data?.latest;
+  const history = q.data?.history || [];
+  const trend = q.data?.trend;
+  return (
+    <View style={{ marginTop: 14, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 14 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+        <Icon name="heart-pulse" size={20} color={colors.teal} />
+        <Text style={{ flex: 1, fontWeight: '800', color: colors.navy }}>Santé du PC</Text>
+        {latest ? (
+          <Badge label={`${latest.score}/100`} color="#fff" bg={scoreColor(latest.score)} />
+        ) : null}
+      </View>
+      {q.isLoading ? <Loading /> : q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} />
+        : !latest ? (
+          <Text style={[styles.muted, { marginTop: 8, lineHeight: 20 }]}>
+            Aucun contrôle pour le moment. Avec votre accord, on suit stockage, batterie, température et mises à jour pour prévenir les pannes.
+          </Text>
+        ) : (
+          <View style={{ marginTop: 10 }}>
+            <View style={{ height: 10, borderRadius: 5, backgroundColor: colors.slateSoft, overflow: 'hidden' }}>
+              <View style={{ height: '100%', width: `${latest.score}%`, backgroundColor: scoreColor(latest.score), borderRadius: 5 }} />
+            </View>
+            <Text style={[styles.muted, { fontSize: 12, marginTop: 6 }]}>
+              Dernier contrôle le {fmtDate(latest.createdAt)} · source : {latest.source === 'MANUAL' ? 'saisie manuelle' : latest.source === 'DETECTED' ? 'valeurs détectées' : 'détecté + manuel'}
+              {trend != null ? ` · ${trend >= 0 ? '+' : ''}${trend} pts depuis le précédent` : ''}
+            </Text>
+            {(latest.warnings || []).map((w: string, i: number) => (
+              <Text key={i} style={{ color: colors.orange, marginTop: 8, lineHeight: 20 }}>⚠ {w}</Text>
+            ))}
+            {(latest.recommendations || []).map((r: string, i: number) => (
+              <Text key={i} style={[styles.muted, { marginTop: 6, lineHeight: 20 }]}>→ {r}</Text>
+            ))}
+            {history.length > 1 && (
+              <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 6, marginTop: 14, height: 56 }}>
+                {[...history].reverse().map((h: any) => (
+                  <View key={h.id} style={{ alignItems: 'center', gap: 4 }}>
+                    <View style={{ width: 22, height: Math.max(6, h.score * 0.45), borderRadius: 6, backgroundColor: scoreColor(h.score) }} />
+                    <Text style={{ fontSize: 10, color: colors.muted }}>{h.score}</Text>
+                  </View>
+                ))}
+                <Text style={[styles.muted, { fontSize: 11, marginLeft: 6 }]}>Historique des scores</Text>
+              </View>
+            )}
+          </View>
+        )}
+      {!open ? (
+        <View style={{ marginTop: 12 }}>
+          <Btn label={latest ? 'Nouveau contrôle de santé' : 'Lancer un contrôle de santé'} variant="ghost" icon="activity" onPress={() => setOpen(true)} />
+        </View>
+      ) : (
+        <View style={{ marginTop: 14 }}>
+          <Text style={[styles.muted, { lineHeight: 20, marginBottom: 10 }]}>
+            Confidentialité : seules les mesures ci-dessous sont enregistrées. Aucun fichier personnel, aucun mot de passe, aucune localisation.
+          </Text>
+          <ToggleRow label="J’accepte ce contrôle de santé" hint="Optionnel, révocable : ne lancez pas le contrôle si vous refusez" value={consent} onChange={setConsent} />
+          <View style={{ height: 10 }} />
+          <Btn label="Détecter ce qui est lisible" variant="ghost" icon="scan" onPress={detect} />
+          {detectedNote ? <Text style={[styles.muted, { fontSize: 13, marginTop: 8, lineHeight: 19 }]}>{detectedNote}</Text> : null}
+          <View style={{ height: 12 }} />
+          <Field label="Stockage total (Go)" value={form.storageTotalGb} onChangeText={(v: string) => setForm({ ...form, storageTotalGb: v })} keyboardType="numeric" placeholder="512" />
+          <Field label="Stockage libre (Go)" value={form.storageFreeGb} onChangeText={(v: string) => setForm({ ...form, storageFreeGb: v })} keyboardType="numeric" placeholder="96" />
+          <Field label="RAM totale (Go)" value={form.ramTotalGb} onChangeText={(v: string) => setForm({ ...form, ramTotalGb: v })} keyboardType="numeric" placeholder="16" />
+          <Field label="RAM utilisée (Go)" value={form.ramUsedGb} onChangeText={(v: string) => setForm({ ...form, ramUsedGb: v })} keyboardType="numeric" placeholder="9" />
+          <Field label="Santé batterie (% de l’origine)" value={form.batteryHealthPercent} onChangeText={(v: string) => setForm({ ...form, batteryHealthPercent: v })} keyboardType="numeric" placeholder="85" />
+          <Field label="Cycles de batterie" value={form.batteryCycles} onChangeText={(v: string) => setForm({ ...form, batteryCycles: v })} keyboardType="numeric" placeholder="450" />
+          <Field label="Température (°C)" value={form.temperatureC} onChangeText={(v: string) => setForm({ ...form, temperatureC: v })} keyboardType="numeric" placeholder="62" />
+          <Text style={styles.label}>Mises à jour du système</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+            {OS_STATUS.map((o) => <Chip key={o.key} label={o.label} active={form.osUpdateStatus === o.key} onPress={() => setForm({ ...form, osUpdateStatus: o.key })} />)}
+          </View>
+          {save.isError ? <ErrorBox error={save.error} /> : null}
+          <Btn label="Enregistrer le contrôle" icon="heart-pulse" loading={save.isPending} disabled={!consent} onPress={() => save.mutate()} />
+          <View style={{ marginTop: 10 }}>
+            <Btn label="Annuler" variant="ghost" onPress={() => setOpen(false)} />
+          </View>
+        </View>
+      )}
+    </View>
+  );
+}
+
 export function MyPcScreen({ nav }: { nav: Nav }) {
   const qc = useQueryClient();
   const devQ = useQuery({ queryKey: ['devices'], queryFn: () => api.devices() });
@@ -1026,6 +1270,7 @@ export function MyPcScreen({ nav }: { nav: Nav }) {
                   ))}
                 </View>
               )}
+              <HealthSection device={d} />
             </Card>
           );
         })}
@@ -1042,6 +1287,66 @@ export function MyPcScreen({ nav }: { nav: Nav }) {
       </Card>
       <Confirm visible={!!confirm} title="Supprimer ce PC ?" text="L’appareil sera retiré de votre profil. L’historique des tickets reste conservé."
         confirmLabel="Oui, supprimer" danger loading={remove.isPending} onCancel={() => setConfirm(null)} onConfirm={() => remove.mutate(confirm.id)} />
+    </Screen>
+  );
+}
+
+
+/* ---------------- INCIDENTS COLLECTIFS (étudiant) ---------------- */
+export function StudentIncidentsScreen({ nav }: { nav: Nav }) {
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ['incidents-available'], queryFn: () => api.incidentsAvailable() });
+  const [notice, setNotice] = useState('');
+  const refresh = () => { qc.invalidateQueries({ queryKey: ['incidents-available'] }); invalidate(qc, ['notifications']); };
+  const join = useMutation({
+    mutationFn: (id: string) => api.joinIncident(id),
+    onSuccess: () => { setNotice('C’est noté : vous êtes compté comme concerné. Vous serez prévenu de l’avancement, sans ticket en double.'); refresh(); },
+  });
+  const leave = useMutation({
+    mutationFn: (id: string) => api.leaveIncident(id),
+    onSuccess: () => { setNotice('Vous n’êtes plus compté dans cet incident.'); refresh(); },
+  });
+  const groups = asArray(q.data);
+  return (
+    <Screen title="Problèmes collectifs" subtitle="Plusieurs étudiants, un même problème : signalez-vous en un geste." nav={nav}>
+      {notice ? <SuccessBox text={notice} /> : null}
+      {join.isError ? <ErrorBox error={join.error} /> : null}
+      {leave.isError ? <ErrorBox error={leave.error} /> : null}
+      {q.isLoading ? <Loading /> : q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} />
+        : groups.length === 0 ? (
+          <Empty icon="users-round" title="Aucun incident collectif en cours"
+            text="Si votre problème est personnel, l’assistant IA ou un ticket gratuit reste le plus rapide."
+            action={<Btn label="Assistant IA" icon="sparkles" onPress={() => nav.setTab('ai')} />} />
+        ) : groups.map((g: any) => (
+          <Card key={g.id} style={{ marginBottom: 14, borderRadius: 20, padding: 20 }}>
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+              <Icon name="users-round" size={24} color={colors.orange} />
+              <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.navy, lineHeight: 22 }}>{g.title}</Text>
+              <Badge label={g.status === 'VALIDATED' ? 'Confirmé' : 'En vérification'} color={colors.orange} bg={colors.orangeSoft} />
+            </View>
+            <Text style={[styles.muted, { marginTop: 10 }]}>
+              {g.category?.name ? `${g.category.name} · ` : ''}{g.ticketCount} ticket(s) · {g.affectedCount} étudiant(s) concerné(s)
+            </Text>
+            {(g.tickets || []).slice(0, 3).map((t: any) => (
+              <Text key={t.id} style={[styles.muted, { fontSize: 13, marginTop: 4 }]} numberOfLines={1}>• {t.title}</Text>
+            ))}
+            <View style={{ marginTop: 16 }}>
+              {g.hasTicketInGroup ? (
+                <Text style={{ color: colors.teal, fontWeight: '700' }}>✓ Votre ticket fait déjà partie de ce groupe : vous êtes compté.</Text>
+              ) : g.joinedByMe ? (
+                <View style={{ gap: 10 }}>
+                  <Text style={{ color: colors.teal, fontWeight: '700' }}>✓ Vous êtes compté comme concerné. Vous recevrez les mises à jour.</Text>
+                  <Btn label="Je ne suis plus concerné" variant="ghost" icon="x" loading={leave.isPending} onPress={() => leave.mutate(g.id)} />
+                </View>
+              ) : (
+                <Btn label="Moi aussi, je suis concerné" icon="user-plus" variant="accent" loading={join.isPending} onPress={() => join.mutate(g.id)} />
+              )}
+            </View>
+          </Card>
+        ))}
+      <Text style={[styles.muted, { fontSize: 13, lineHeight: 19 }]}>
+        Un seul geste suffit : pas de ticket en double, et vous êtes prévenu quand le problème collectif avance ou est résolu. (أنا متضرر حتى أنا)
+      </Text>
     </Screen>
   );
 }
@@ -1064,7 +1369,7 @@ export function NotificationsScreen({ nav }: { nav: Nav }) {
           const unread = !n.readAt && !n.isRead;
           return (
             <Card key={n.id} style={{ marginBottom: 10, borderLeftWidth: unread ? 4 : 1, borderLeftColor: unread ? colors.accent : colors.border }}
-              onPress={n.ticketId ? () => nav.go('ticket', { id: n.ticketId }) : undefined}>
+              onPress={n.relatedTicketId || n.ticketId ? () => nav.go('ticket', { id: n.relatedTicketId || n.ticketId }) : n.relatedIncidentGroupId ? () => nav.go('incidents') : undefined}>
               <View style={{ flexDirection: 'row', gap: 10 }}>
                 <Icon name="bell" size={20} color={unread ? colors.accent : colors.muted} />
                 <View style={{ flex: 1 }}>
@@ -1127,6 +1432,7 @@ export function ProfileScreen({ nav }: { nav: Nav }) {
               { icon: 'laptop', label: 'Mon PC', go: () => nav.go('mypc') },
               { icon: 'calendar', label: 'Mes rendez-vous', go: () => nav.go('appointments') },
               { icon: 'book', label: "Centre d'aide", go: () => nav.go('help') },
+              { icon: 'users-round', label: 'Problèmes collectifs', go: () => nav.go('incidents') },
               { icon: 'bell', label: 'Notifications', go: () => nav.go('notifications') },
             ].map((r, i, arr) => (
               <Pressable key={r.label} onPress={r.go} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, borderBottomWidth: i < arr.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>

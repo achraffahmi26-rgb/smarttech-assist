@@ -324,8 +324,8 @@ export function AdminDashboard({ nav }: { nav: Nav }) {
         Incidents similaires
       </SectionTitle>
       {incidentsQ.isLoading ? <Loading /> : incidentsQ.isError ? <ErrorBox error={incidentsQ.error} retry={() => incidentsQ.refetch()} />
-        : asArray(incidentsQ.data).length === 0 ? <Empty icon="layers" title="Aucun incident groupé" text="Lancez une détection depuis l’onglet Incidents." />
-        : asArray(incidentsQ.data).slice(0, 4).map((g: any, i: number) => <IncidentCard key={g.id || i} group={g} nav={nav} />)}
+        : (incidentsQ.data?.groups || asArray(incidentsQ.data)).length === 0 ? <Empty icon="layers" title="Aucun incident groupé" text="Lancez une détection depuis l’onglet Incidents." />
+        : (incidentsQ.data?.groups || asArray(incidentsQ.data)).slice(0, 4).map((g: any, i: number) => <IncidentCard key={g.id || i} group={g} nav={nav} />)}
       <View style={{ marginTop: 16 }}>
         <Btn label="Base de connaissances" variant="ghost" icon="book" onPress={() => nav.go('knowledge')} />
       </View>
@@ -334,21 +334,54 @@ export function AdminDashboard({ nav }: { nav: Nav }) {
 }
 
 export function IncidentCard({ group, nav }: any) {
+  const qc = useQueryClient();
   const items = group.tickets || group.items || [];
+  const affected = group.affectedCount ?? items.length;
+  const setStatus = useMutation({
+    mutationFn: (status: string) => api.incidentStatus(group.id, status),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ['incidents'] }),
+  });
   return (
     <Card style={{ marginBottom: 12 }}>
       <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-        <Icon name="layers" size={22} color={colors.orange} />
+        <Icon name="users-round" size={22} color={colors.orange} />
         <Text style={[styles.cardTitle, { flex: 1, marginVertical: 0 }]}>{group.title || group.label || group.category?.name || group.categoryName || 'Problèmes similaires'}</Text>
-        <Badge label={`${group.count ?? items.length} tickets`} color={colors.orange} bg={colors.orangeSoft} />
+        <Badge label={`${affected} concerné(s)`} color={colors.orange} bg={colors.orangeSoft} />
       </View>
+      <Text style={[styles.muted, { marginTop: 8 }]}>
+        {group.ticketCount ?? items.length} ticket(s) · {group.memberCount ?? 0} « moi aussi » · statut {group.status || '—'}
+      </Text>
       {group.description || group.summary ? <Text style={[styles.muted, { marginTop: 8 }]}>{group.description || group.summary}</Text> : null}
-      {items.slice(0, 5).map((t: any) => (
-        <Pressable key={t.id} onPress={() => nav.go('ticket', { id: t.id })} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 7 }}>
-          <Text style={{ color: colors.text, flex: 1 }} numberOfLines={1}>{t.code ? `${t.code} · ` : ''}{t.title}</Text>
-          <StatusBadge status={t.status} />
-        </Pressable>
-      ))}
+      {items.slice(0, 5).map((t: any) => {
+        const ticket = t.ticket || t;
+        return (
+          <Pressable key={ticket.id} onPress={() => nav.go('ticket', { id: ticket.id })} style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 7 }}>
+            <Text style={{ color: colors.text, flex: 1 }} numberOfLines={1}>{ticket.code ? `${ticket.code} · ` : ''}{ticket.title}{ticket.student ? ` — ${fullName(ticket.student)}` : ''}</Text>
+            <StatusBadge status={ticket.status} />
+          </Pressable>
+        );
+      })}
+      {(group.affectedStudents || []).length > 0 && (
+        <View style={{ marginTop: 10 }}>
+          <Text style={styles.label}>Étudiants concernés</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {group.affectedStudents.map((st: any) => (
+              <Chip key={st.id} label={fullName(st)} icon="user" />
+            ))}
+          </View>
+        </View>
+      )}
+      {group.id && group.status !== 'RESOLVED' && (
+        <View style={{ flexDirection: 'row', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+          {group.status === 'PROPOSED' ? (
+            <Btn label="Confirmer l’incident" variant="accent" icon="check" loading={setStatus.isPending}
+              onPress={() => setStatus.mutate('VALIDATED')} style={{ paddingVertical: 9 }} />
+          ) : null}
+          <Btn label="Marquer résolu (prévenir les étudiants)" variant="success" icon="check-circle" loading={setStatus.isPending}
+            onPress={() => setStatus.mutate('RESOLVED')} style={{ paddingVertical: 9 }} />
+        </View>
+      )}
+      {setStatus.isError ? <ErrorBox error={setStatus.error} /> : null}
     </Card>
   );
 }
@@ -367,8 +400,8 @@ export function IncidentsScreen({ nav }: { nav: Nav }) {
       {detect.isError ? <ErrorBox error={detect.error} /> : null}
       {detect.isSuccess ? <SuccessBox text="Détection terminée ✓" /> : null}
       {q.isLoading ? <Loading /> : q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} />
-        : asArray(q.data).length === 0 ? <Empty icon="layers" title="Aucun incident détecté" text="Lancez la détection pour regrouper les problèmes similaires." />
-        : asArray(q.data).map((g: any, i: number) => <IncidentCard key={g.id || i} group={g} nav={nav} />)}
+        : (q.data?.groups || asArray(q.data)).length === 0 ? <Empty icon="layers" title="Aucun incident détecté" text="Lancez la détection pour regrouper les problèmes similaires." />
+        : (q.data?.groups || asArray(q.data)).map((g: any, i: number) => <IncidentCard key={g.id || i} group={g} nav={nav} />)}
     </Screen>
   );
 }

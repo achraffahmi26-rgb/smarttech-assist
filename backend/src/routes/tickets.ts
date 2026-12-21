@@ -8,6 +8,7 @@ import { prisma } from "../prisma";
 import { requireAuth, requireRole } from "../auth";
 import { addHistory, asyncHandler, notify, paramId, parseBody, presentTicket } from "../helpers";
 import { canAccessTicket, createTicket, ticketInclude, ticketListInclude } from "../ticketHelpers";
+import { notifyIncidentStudents } from "../incidents";
 
 export const ticketsRouter = Router();
 
@@ -192,6 +193,19 @@ ticketsRouter.patch(
     if (otherId) {
       await notify(otherId, "TICKET_STATUS", `Ticket ${ticket.code} : ${body.status}`,
         body.note || `Le statut du ticket est passé à ${body.status}.`, id);
+    }
+    // "Moi aussi" members follow the group: tell them when a grouped
+    // ticket is resolved (the collective problem may be fixed).
+    if (body.status === "RESOLU") {
+      const links = await prisma.incidentTicket.findMany({ where: { ticketId: id } });
+      for (const link of links) {
+        await notifyIncidentStudents(
+          link.groupId, "INCIDENT_UPDATE", "Incident collectif : un ticket est résolu",
+          `Le ticket ${ticket.code} de l'incident collectif est résolu. ` +
+            "Si votre PC a toujours le problème, créez un ticket (gratuit).",
+          ticket.studentId,
+        );
+      }
     }
     res.json(presentTicket(await loadTicket(id).then((t) => t ?? updated)));
   }),

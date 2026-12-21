@@ -50,6 +50,21 @@ export function asArray<T = any>(data: any): T[] {
   return [];
 }
 
+export type ImageAsset = { uri: string; fileName?: string; mimeType?: string; file?: any };
+
+function imageForm(asset: ImageAsset, problem?: string): FormData {
+  const form = new FormData();
+  const name = asset.fileName || 'capture.jpg';
+  if (asset.file) {
+    form.append('file', asset.file, name);
+  } else {
+    // React Native : objet {uri,name,type}
+    form.append('file', { uri: asset.uri, name, type: asset.mimeType || 'image/jpeg' } as any);
+  }
+  if (problem !== undefined) form.append('problem', problem);
+  return form;
+}
+
 export const api = {
   register: (b: any) => post('/api/auth/register', b),
   login: (b: any) => post('/api/auth/login', b),
@@ -94,15 +109,60 @@ export const api = {
   updatePriorityRules: (b: any) => patch('/api/admin/priority-rules', b),
   incidents: () => get('/api/incidents'),
   detectIncidents: () => post('/api/incidents/detect'),
-  uploadAttachment: async (ticketId: string, asset: { uri: string; fileName?: string; mimeType?: string; file?: any }) => {
-    const form = new FormData();
-    const name = asset.fileName || 'capture.jpg';
-    if (asset.file) {
-      form.append('file', asset.file, name);
-    } else {
-      // React Native : objet {uri,name,type}
-      form.append('file', { uri: asset.uri, name, type: asset.mimeType || 'image/jpeg' } as any);
+  incidentStatus: (id: string, status: string) => patch(`/api/incidents/${id}`, { status }),
+  uploadAttachment: async (ticketId: string, asset: ImageAsset) => {
+    return request(`/api/tickets/${ticketId}/attachments`, { method: 'POST', body: imageForm(asset) });
+  },
+  // --- Features 2026-12-21 ---
+  analyzeScreenshot: (asset: ImageAsset, problem = '') =>
+    request('/api/ai/ocr', { method: 'POST', body: imageForm(asset, problem) }),
+  aiDiagnosisScreenshot: (asset: ImageAsset, problem = '') =>
+    request('/api/ai/diagnosis/screenshot', { method: 'POST', body: imageForm(asset, problem) }),
+  incidentsAvailable: () => get('/api/incidents/available'),
+  incidentsMine: () => get('/api/incidents/mine'),
+  incident: (id: string) => get(`/api/incidents/${id}`),
+  joinIncident: (id: string, note?: string) => post(`/api/incidents/${id}/join`, { note }),
+  leaveIncident: (id: string) => del(`/api/incidents/${id}/join`),
+  deviceHealth: (deviceId: string) => get(`/api/devices/${deviceId}/health`),
+  createHealthSnapshot: (deviceId: string, b: any) => post(`/api/devices/${deviceId}/health`, b),
+  downloadReportPdf: async (ticketId: string, code?: string): Promise<string> => {
+    const token = useAuth.getState().token;
+    const res = await fetch(`${API_URL}/api/tickets/${ticketId}/report.pdf`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let msg = `Erreur ${res.status}`;
+      try { msg = (await res.json())?.error || msg; } catch { /* ignore */ }
+      throw new ApiError(msg, res.status);
     }
-    return request(`/api/tickets/${ticketId}/attachments`, { method: 'POST', body: form });
+    const fileName = `rapport-reparation-${code || ticketId}.pdf`;
+    // Web : téléchargement direct du blob.
+    if (typeof document !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fileName;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      return fileName;
+    }
+    // Natif : écrire le PDF dans le cache puis ouvrir le partage système.
+    const buffer = await res.arrayBuffer();
+    const FileSystem = await import('expo-file-system/legacy');
+    const Sharing = await import('expo-sharing');
+    const uri = `${FileSystem.cacheDirectory}${fileName}`;
+    let binary = '';
+    const bytes = new Uint8Array(buffer);
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+    }
+    await FileSystem.writeAsStringAsync(uri, btoa(binary), {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    if (await Sharing.isAvailableAsync()) {
+      await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: fileName });
+    }
+    return fileName;
   },
 };

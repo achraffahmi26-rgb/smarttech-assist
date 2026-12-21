@@ -262,11 +262,59 @@ export const openApiDocument = {
       post: { summary: "Créer les groupes PROPOSED détectés (tech/admin)", responses: created("{ created, candidates }") },
     },
     "/api/incidents/{id}": {
+      get: { summary: "Détail d'un incident (étudiant: compteurs; tech/admin: liste des concernés)", parameters: idParam, responses: ok("Groupe + affectedCount") },
       patch: {
-        summary: "Valider / résoudre un groupe (tech/admin)",
+        summary: "Valider / résoudre un groupe (tech/admin); les étudiants concernés sont notifiés",
         parameters: idParam,
         requestBody: jsonBody({ status: { type: "string", enum: ["PROPOSED", "VALIDATED", "RESOLVED"] } }, ["status"]),
         responses: ok("Groupe"),
+      },
+    },
+    "/api/ai/ocr": {
+      post: {
+        summary: "Analyser une capture d'écran (multipart file + problem optionnel): OCR local, classification, article validé, pré-remplissage ticket. Échec OCR explicite, jamais inventé.",
+        responses: ok("{ ocr{status,text,confidence,message}, classification, article|null, ticketPrefill }"),
+      },
+    },
+    "/api/ai/diagnosis/screenshot": {
+      post: {
+        summary: "Diagnostic depuis une capture d'écran (multipart): OCR + session de diagnostic",
+        responses: created("{ session, ocr, classification, article|null, questions, ticketPrefill }"),
+      },
+    },
+    "/api/incidents/available": {
+      get: { summary: "Incidents collectifs ouverts joignables (étudiant)", responses: ok("Groupes + affectedCount + joinedByMe") },
+    },
+    "/api/incidents/mine": {
+      get: { summary: "Incidents où je suis concerné (ticket ou « moi aussi »)", responses: ok("Groupes") },
+    },
+    "/api/incidents/{id}/join": {
+      post: {
+        summary: "« Moi aussi, je suis concerné » (étudiant): lien léger, pas de ticket en double; 409 si déjà compté",
+        parameters: idParam,
+        requestBody: jsonBody({ note: s }),
+        responses: created("Groupe mis à jour"),
+      },
+      delete: { summary: "Quitter l'incident (étudiant)", parameters: idParam, responses: ok("Groupe mis à jour") },
+    },
+    "/api/devices/{id}/health": {
+      get: { summary: "Historique santé du PC + dernier score + tendance (propriétaire/admin)", parameters: idParam, responses: ok("{ latest, trend, history }") },
+      post: {
+        summary: "Contrôle de santé avec consentement explicite (consent=true). Valeurs manuelles/détectées étiquetées par source; rien n'est inventé.",
+        parameters: idParam,
+        requestBody: jsonBody({
+          consent: b, storageTotalGb: n, storageFreeGb: n, ramTotalGb: n, ramUsedGb: n,
+          batteryHealthPercent: i, batteryCycles: i, temperatureC: n,
+          osUpdateStatus: s, source: s,
+        }, ["consent"]),
+        responses: created("Snapshot + score + warnings + recommendations"),
+      },
+    },
+    "/api/tickets/{id}/report.pdf": {
+      get: {
+        summary: "Rapport de réparation PDF (ticket RESOLU/CLOTURE; étudiant propriétaire, technicien assigné ou admin). Main-d'œuvre 0 MAD.",
+        parameters: idParam,
+        responses: { "200": { description: "application/pdf", content: { "application/pdf": {} } } },
       },
     },
     "/api/remote-sessions": {
