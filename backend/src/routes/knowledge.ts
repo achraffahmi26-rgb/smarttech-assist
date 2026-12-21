@@ -8,7 +8,8 @@ import {
   type DiagnosisOutcome,
 } from "../diagnosis";
 import {
-  articleFromStored, createDiagnosisSession, getArticleOutcomeStats,
+  articleFromStored, createDiagnosisSession, EMPTY_FEEDBACK_STATS,
+  getArticleOutcomeStats, getKnowledgeFeedbackStats,
   parseStoredSolutions, presentArticle, presentSolutions, sourcesOf,
   syncQuestionSteps, toStoredSolutions, triedArticleIds,
   type StoredSolution,
@@ -53,11 +54,13 @@ knowledgeRouter.get(
       include: { author: { select: { id: true, firstName: true, lastName: true } } },
       orderBy: { updatedAt: "desc" },
     });
+    const feedbackStats = await getKnowledgeFeedbackStats();
     res.json(
       articles.map((a) => ({
         ...a,
         stepsList: a.steps.split("\n").map((s) => s.trim()).filter(Boolean),
         keywordsList: a.keywords.split(",").map((s) => s.trim()).filter(Boolean),
+        ...(feedbackStats.get(a.id) ?? EMPTY_FEEDBACK_STATS),
       })),
     );
   }),
@@ -103,7 +106,7 @@ knowledgeRouter.post(
     const article = await prisma.knowledgeArticle.create({
       data: { ...data, status, authorId: req.user!.id },
     });
-    res.status(201).json(article);
+    res.status(201).json({ ...article, ...EMPTY_FEEDBACK_STATS });
   }),
 );
 
@@ -133,7 +136,9 @@ knowledgeRouter.patch(
       data.steps = Array.isArray(body.steps) ? body.steps.join("\n") : body.steps;
     if (body.difficulty !== undefined) data.difficulty = body.difficulty;
     if (body.status !== undefined) data.status = body.status;
-    res.json(await prisma.knowledgeArticle.update({ where: { id }, data }));
+    const updated = await prisma.knowledgeArticle.update({ where: { id }, data });
+    const stats = (await getKnowledgeFeedbackStats()).get(id) ?? EMPTY_FEEDBACK_STATS;
+    res.json({ ...updated, ...stats });
   }),
 );
 

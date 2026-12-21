@@ -24,7 +24,9 @@ export const openApiDocument = {
     description:
       "Support informatique pour les PC personnels des étudiants EMSI. " +
       "Diagnostic, assistance et main-d'œuvre gratuits : l'étudiant ne paie que la pièce de remplacement, " +
-      "après devis et accord explicite. Authentification Bearer JWT sauf register/login/health/docs.",
+      "après devis et accord explicite. Authentification Bearer JWT sauf register/login/health/docs. " +
+      "Rate limiting en mémoire par IP (général + stricter sur login/register/2FA, 429 JSON). " +
+      "Notifications in-app priorisées (HIGH/NORMAL/LOW); push FCM documenté seulement (docs/NOTIFICATIONS.md), pas branché.",
   },
   servers: [{ url: "http://localhost:4000" }],
   components: {
@@ -48,10 +50,33 @@ export const openApiDocument = {
     },
     "/api/auth/login": {
       post: {
-        summary: "Connexion",
+        summary: "Connexion. Si la 2FA TOTP est activée: sans totpCode -> 401 { error, requires2fa: true }; code valide requis.",
         security: [],
-        requestBody: jsonBody({ email: s, password: s }, ["email", "password"]),
+        requestBody: jsonBody({ email: s, password: s, totpCode: s }, ["email", "password"]),
         responses: ok("{ token, user }"),
+      },
+    },
+    "/api/auth/2fa/status": {
+      get: { summary: "État 2FA du compte courant", responses: ok("{ totpEnabled }") },
+    },
+    "/api/auth/2fa/setup": {
+      post: {
+        summary: "Configurer la 2FA TOTP (RFC 6238): retourne secret + otpauthUrl, pas encore activée. 409 si déjà activée.",
+        responses: ok("{ secret, otpauthUrl, issuer, account, totpEnabled: false }"),
+      },
+    },
+    "/api/auth/2fa/enable": {
+      post: {
+        summary: "Activer la 2FA avec un code valide de l'application d'authentification",
+        requestBody: jsonBody({ code: s }, ["code"]),
+        responses: ok("{ ok, totpEnabled: true }"),
+      },
+    },
+    "/api/auth/2fa/disable": {
+      post: {
+        summary: "Désactiver la 2FA (code valide requis, secret effacé)",
+        requestBody: jsonBody({ code: s }, ["code"]),
+        responses: ok("{ ok, totpEnabled: false }"),
       },
     },
     "/api/users/me": {
@@ -125,7 +150,22 @@ export const openApiDocument = {
       post: { summary: "Prendre en charge (technicien)", parameters: idParam, responses: ok("Ticket") },
     },
     "/api/tickets/{id}/messages": {
-      post: { summary: "Envoyer un message", parameters: idParam, requestBody: jsonBody({ body: s }, ["body"]), responses: created("Message") },
+      get: { summary: "Messages du ticket (chronologique; étudiant propriétaire, technicien assigné/non assigné, admin)", parameters: idParam, responses: ok("[Message + auteur]") },
+      post: { summary: "Envoyer un message (notification à l'autre partie + événement timeline)", parameters: idParam, requestBody: jsonBody({ body: s }, ["body"]), responses: created("Message") },
+    },
+    "/api/tickets/{id}/qr": {
+      get: {
+        summary: "Payload QR du ticket (étudiant propriétaire, technicien assigné, admin). Le mobile rend l'image QR localement.",
+        parameters: idParam,
+        responses: ok("{ ticketId, code, payload: 'smarttech://ticket/<code>', url: '/api/tickets/by-code/<code>', path }"),
+      },
+    },
+    "/api/tickets/by-code/{code}": {
+      get: {
+        summary: "Ticket par code (scan QR; étudiant propriétaire, technicien assigné, admin; sinon 403, inconnu 404)",
+        parameters: [{ name: "code", in: "path", required: true, schema: s }],
+        responses: ok("Ticket + timeline"),
+      },
     },
     "/api/tickets/{id}/attachments": {
       post: {
@@ -142,26 +182,43 @@ export const openApiDocument = {
       get: { summary: "Techniciens avec charge (openTickets), spécialités, disponibilité", responses: ok("Liste") },
     },
     "/api/appointments": {
-      get: { summary: "Mes rendez-vous selon le rôle", responses: ok("Liste") },
+      get: { summary: "Mes rendez-vous selon le rôle", responses: ok("Liste (avec type)") },
       post: {
-        summary: "Créer un rendez-vous (conflit technicien → 409)",
+        summary: "Créer un rendez-vous (type DIAGNOSTIC_PHYSIQUE par défaut; double réservation technicien OU étudiant → 409)",
         requestBody: jsonBody(
-          { ticketId: i, technicianId: i, studentId: i, startsAt: { type: "string", format: "date-time" }, endsAt: { type: "string", format: "date-time" }, note: s },
+          { ticketId: i, technicianId: i, studentId: i, startsAt: { type: "string", format: "date-time" }, endsAt: { type: "string", format: "date-time" }, type: { type: "string", enum: ["DIAGNOSTIC_PHYSIQUE", "REMPLACEMENT_PIECE", "VERIFICATION_POST_REPARATION"] }, note: s },
           ["technicianId", "startsAt", "endsAt"],
         ),
         responses: created("Rendez-vous"),
       },
     },
-    "/api/appointments/{id}": {
-      patch: {
-        summary: "Changer le statut d'un rendez-vous",
-        parameters: idParam,
-        requestBody: jsonBody({ status: { type: "string", enum: ["PENDING", "CONFIRMED", "CANCELLED", "DONE"] } }, ["status"]),
-        responses: ok("Rendez-vous"),
+    "/api/appointments/availability": {
+      get: {
+        summary: "Créneaux libres d'un technicien un jour donné (?technicianId&date=YYYY-MM-DD): horaires 9h-12h, 14h-17h, pas d'1h, réservés exclus de freeSlots",
+        parameters: [
+          { name: "technicianId", in: "query", required: true, schema: i },
+          { name: "date", in: "query", required: true, schema: { type: "string", example: "2026-12-22" } },
+        ],
+        responses: ok("{ technicianId, date, workingHours, slots[{startsAt,endsAt,available}], freeSlots[] }"),
       },
     },
+    "/api/appointments/{id}": {
+      patch: {
+        summary: "Modifier un rendez-vous: statut, report (startsAt/endsAt, conflit → 409; report étudiant -> PENDING), type, note. Étudiant: annuler/reporter seulement.",
+        parameters: idParam,
+        requestBody: jsonBody({
+          status: { type: "string", enum: ["PENDING", "CONFIRMED", "CANCELLED", "DONE"] },
+          startsAt: { type: "string", format: "date-time" },
+          endsAt: { type: "string", format: "date-time" },
+          type: { type: "string", enum: ["DIAGNOSTIC_PHYSIQUE", "REMPLACEMENT_PIECE", "VERIFICATION_POST_REPARATION"] },
+          note: s,
+        }),
+        responses: ok("Rendez-vous"),
+      },
+      delete: { summary: "Annuler un rendez-vous (statut CANCELLED, historique conservé)", parameters: idParam, responses: ok("Rendez-vous annulé") },
+    },
     "/api/knowledge": {
-      get: { summary: "Base de connaissances (étudiant: VALIDATED uniquement; tech/admin: tout + ?status)", responses: ok("Liste") },
+      get: { summary: "Base de connaissances (étudiant: VALIDATED uniquement; tech/admin: tout + ?status). Chaque article porte helpfulCount/notHelpfulCount/helpfulRate.", responses: ok("Liste + stats feedback") },
       post: {
         summary: "Créer un article (tech/admin; validation réservée à l'admin)",
         requestBody: jsonBody({ title: s, categoryKind: s, keywords: s, description: s, steps: s, difficulty: s }, ["title", "categoryKind"]),
@@ -169,8 +226,17 @@ export const openApiDocument = {
       },
     },
     "/api/knowledge/{id}": {
-      patch: { summary: "Modifier / valider un article (validation: admin)", parameters: idParam, responses: ok("Article") },
+      get: { summary: "Article + stats feedback (étudiant: VALIDATED uniquement)", parameters: idParam, responses: ok("Article + helpfulCount/notHelpfulCount/helpfulRate") },
+      patch: { summary: "Modifier / valider un article (validation: admin)", parameters: idParam, responses: ok("Article + stats feedback") },
       delete: { summary: "Supprimer un article", parameters: idParam, responses: ok("{ ok }") },
+    },
+    "/api/knowledge/{id}/feedback": {
+      post: {
+        summary: "Vote utile/pas utile sur un article (upsert: un vote par utilisateur; alimente le classement du diagnostic)",
+        parameters: idParam,
+        requestBody: jsonBody({ helpful: b, comment: s }, ["helpful"]),
+        responses: created("{ feedback, articleId, helpfulCount, notHelpfulCount, helpfulRate }"),
+      },
     },
     "/api/ai/diagnosis": {
       post: {
@@ -241,7 +307,16 @@ export const openApiDocument = {
         responses: created("Feedback"),
       },
     },
-    "/api/notifications": { get: { summary: "Mes notifications + unreadCount", responses: ok("Liste") } },
+    "/api/notifications": {
+      get: {
+        summary: "Historique de mes notifications trié non lues > priorité HIGH/NORMAL/LOW > récence (?unread=1 pour les non lues) + unreadCount",
+        parameters: [{ name: "unread", in: "query", required: false, schema: { type: "string", enum: ["1"] } }],
+        responses: ok("{ notifications[{...,priority}], unreadCount }"),
+      },
+    },
+    "/api/notifications/unread-count": {
+      get: { summary: "Nombre de notifications non lues", responses: ok("{ unreadCount }") },
+    },
     "/api/notifications/read-all": { patch: { summary: "Tout marquer comme lu", responses: ok("{ ok }") } },
     "/api/notifications/{id}/read": {
       patch: { summary: "Marquer comme lue", parameters: idParam, responses: ok("Notification") },
@@ -272,6 +347,34 @@ export const openApiDocument = {
           slaHoursCritical: i, slaHoursHigh: i, slaHoursMedium: i, slaHoursLow: i,
         }),
         responses: ok("Règle"),
+      },
+    },
+    "/api/admin/satisfaction": {
+      get: {
+        summary: "Satisfaction: moyenne, distribution 1-5, par technicien, commentaires récents. Admin: tous (?technicianId=); technicien: ses tickets (?mine, périmètre forcé); étudiant: 403.",
+        responses: ok("{ scope, averageRating, count, distribution, byTechnician[], recentComments[] }"),
+      },
+    },
+    "/api/export/tickets.csv": {
+      get: {
+        summary: "Export CSV des tickets (admin: tous; technicien: assignés; étudiant: les siens). UTF-8 BOM pour Excel.",
+        responses: { "200": { description: "text/csv", content: { "text/csv": {} } } },
+      },
+    },
+    "/api/export/users.csv": {
+      get: {
+        summary: "Export CSV des utilisateurs (admin uniquement, sans mot de passe ni secret 2FA). UTF-8 BOM.",
+        responses: { "200": { description: "text/csv", content: { "text/csv": {} } } },
+      },
+    },
+    "/api/search": {
+      get: {
+        summary: "Recherche avancée groupée (?q=&type=tickets|users|knowledge), périmètre selon le rôle: étudiant = ses tickets + articles validés (pas d'utilisateurs); technicien/admin plus large.",
+        parameters: [
+          { name: "q", in: "query", required: true, schema: s },
+          { name: "type", in: "query", required: false, schema: { type: "string", enum: ["tickets", "users", "knowledge"] } },
+        ],
+        responses: ok("{ query, results{tickets,users,knowledge}, counts }"),
       },
     },
     "/api/incidents": {

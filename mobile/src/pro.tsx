@@ -6,10 +6,12 @@ import { useAuth } from './store';
 import { colors } from './theme';
 import { Icon } from './icons';
 import {
-  Avatar, Badge, Btn, Card, Chip, Confirm, Empty, ErrorBox, Field, Loading, Nav, PriorityBadge,
-  Screen, SectionTitle, StatusBadge, SuccessBox, TicketCard, ToggleRow, fmtDate, fullName, timeAgo,
+  Avatar, Badge, Btn, Card, Chip, Confirm, CsvExportButtons, Empty, ErrorBox, Field,
+  GlobalSearch, Loading, Nav, PriorityBadge, Screen, SectionTitle, Stars, StatusBadge,
+  SuccessBox, TicketCard, ToggleRow, fmtDate, fullName, helpfulRateLabel, timeAgo,
   statusMeta, styles, useWide,
 } from './components';
+import { useT } from './i18n';
 
 function Bars({ items }: { items: { label: string; value: number; color?: string }[] }) {
   const max = Math.max(1, ...items.map((i) => i.value));
@@ -85,7 +87,7 @@ const fmtHours = (h: number | null): string => {
 function PerfCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <Card style={{ flexGrow: 1, flexBasis: '30%', minWidth: 140 }}>
-      <Text style={{ fontSize: 26, fontWeight: '800', color: colors.navy }}>{value}</Text>
+      <Text style={{ fontSize: 26, fontWeight: '800', color: colors.heading }}>{value}</Text>
       <Text style={[styles.muted, { fontSize: 12, marginTop: 2 }]}>{label}</Text>
       {hint ? <Text style={[styles.muted, { fontSize: 11, marginTop: 2 }]}>{hint}</Text> : null}
     </Card>
@@ -242,6 +244,8 @@ export function TechDashboard({ nav }: { nav: Nav }) {
           value={satisfaction != null ? satisfaction.toFixed(1) : '—'}
           hint={feedbackCount ? `${feedbackCount} avis étudiant(s)` : 'Pas encore d’avis'} />
       </View>
+      <SectionTitle>Exports</SectionTitle>
+      <Card><CsvExportButtons kinds={['tickets']} /></Card>
     </Screen>
   );
 }
@@ -273,7 +277,7 @@ function QueueCard({ ticket, onPress }: any) {
   return (
     <Card onPress={onPress} style={{ marginBottom: 14, borderRadius: 20, padding: 20 }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
-        <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.navy }} numberOfLines={2}>{ticket.title}</Text>
+        <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.heading }} numberOfLines={2}>{ticket.title}</Text>
         <PriorityBadge ticket={ticket} />
       </View>
       <Text style={[styles.muted, { fontSize: 13, marginTop: 6 }]}>{meta}</Text>
@@ -333,7 +337,7 @@ export function TechTickets({ nav }: { nav: Nav }) {
               <Card>
                 <Text style={styles.h2}>{selected.title}</Text>
                 <View style={styles.badgeRow}><StatusBadge status={selected.status} /><PriorityBadge ticket={selected} />
-                  {selected.isOverdue ? <Badge label="⚠ SLA dépassé" color="#fff" bg={colors.red} /> : null}</View>
+                  {selected.isOverdue ? <Badge label="⚠ SLA dépassé" color="#fff" bg={colors.redSolid} /> : null}</View>
                 <Text style={[styles.muted, { marginTop: 10 }]}>{selected.description}</Text>
                 <View style={{ marginTop: 10, gap: 3 }}>
                   <Text style={styles.muted}>Étudiant : {fullName(selected.student)}</Text>
@@ -381,6 +385,7 @@ export function KnowledgeScreen({ nav }: { nav: Nav }) {
               <Text style={styles.muted} numberOfLines={3}>{String(a.content || a.body || '')}</Text>
               <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', marginTop: 12, flexWrap: 'wrap' }}>
                 <Badge label={ok ? '✓ Validé' : 'À valider'} color={ok ? colors.green : colors.orange} bg={ok ? colors.greenSoft : colors.orangeSoft} />
+                {helpfulRateLabel(a) ? <Badge label={helpfulRateLabel(a)!} color={colors.green} bg={colors.greenSoft} /> : null}
                 <Btn label={ok ? 'Retirer la validation' : 'Valider'} variant={ok ? 'ghost' : 'success'} icon="check-circle"
                   loading={validate.isPending} onPress={() => validate.mutate(a)} style={{ paddingVertical: 9 }} />
                 <Btn label="Aperçu" variant="ghost" icon="eye" onPress={() => nav.go('article', { article: a })} style={{ paddingVertical: 9 }} />
@@ -397,6 +402,97 @@ export function KnowledgeScreen({ nav }: { nav: Nav }) {
         <Btn label="Créer l’article" icon="plus" loading={create.isPending} disabled={!form.title || !form.content} onPress={() => create.mutate()} />
       </Card>
     </Screen>
+  );
+}
+
+/* --- Satisfaction étudiants : endpoint dédié, repli calcul local --- */
+function SatisfactionSection({ tickets }: { tickets: any[] }) {
+  const { t: tr } = useT();
+  const q = useQuery({ queryKey: ['admin-satisfaction'], queryFn: () => api.adminSatisfaction(), retry: 0 });
+  const d: any = q.data || {};
+  const ratingsFromTickets = tickets
+    .map((x: any) => ({ rating: Number(x.feedback?.rating), tech: x.technician }))
+    .filter((x: any) => Number.isFinite(x.rating) && x.rating > 0);
+  const localAvg = ratingsFromTickets.length
+    ? ratingsFromTickets.reduce((a: number, x: any) => a + x.rating, 0) / ratingsFromTickets.length : null;
+  const average = pickNum(d, ['average', 'avg', 'averageRating', 'avgSatisfaction', 'satisfaction']) ?? localAvg;
+  const count = pickNum(d, ['count', 'total', 'feedbackCount', 'reviewsCount']) ?? (ratingsFromTickets.length || null);
+  // Distribution : {1:n,...5:n} ou [{rating,count}]
+  const distRaw = d.distribution || d.ratings || d.byRating;
+  const distribution = [5, 4, 3, 2, 1].map((star) => {
+    let value: number | null = null;
+    if (Array.isArray(distRaw)) {
+      const e = distRaw.find((x: any) => Number(x.rating ?? x.stars ?? x.value) === star);
+      value = e ? Number(e.count ?? e.total ?? 0) : null;
+    } else if (distRaw && typeof distRaw === 'object') {
+      const v = Number(distRaw[star] ?? distRaw[String(star)]);
+      value = Number.isFinite(v) ? v : null;
+    }
+    if (value == null && ratingsFromTickets.length) {
+      value = ratingsFromTickets.filter((x: any) => Math.round(x.rating) === star).length;
+    }
+    return { label: `${star} ★`, value: value ?? 0, color: star >= 4 ? colors.green : star === 3 ? colors.orange : colors.red };
+  });
+  const hasDist = distribution.some((x) => x.value > 0);
+  // Par technicien : endpoint ou regroupement local
+  const byTechRaw = pickList(d, ['byTechnician', 'technicians', 'perTechnician']);
+  const byTech = byTechRaw.length
+    ? byTechRaw.map((x: any) => ({
+        name: x.name || (x.technician ? fullName(x.technician) : fullName(x)),
+        average: pickNum(x, ['average', 'avg', 'averageRating', 'satisfaction']),
+        count: pickNum(x, ['count', 'feedbackCount', 'total']),
+      })).filter((x: any) => x.average != null)
+    : (() => {
+        const m = new Map<string, { name: string; sum: number; n: number }>();
+        ratingsFromTickets.forEach((x: any) => {
+          if (!x.tech) return;
+          const key = x.tech.id || fullName(x.tech);
+          const e = m.get(key) || { name: fullName(x.tech), sum: 0, n: 0 };
+          e.sum += x.rating; e.n += 1; m.set(key, e);
+        });
+        return [...m.values()].map((e) => ({ name: e.name, average: e.sum / e.n, count: e.n }));
+      })();
+  return (
+    <>
+      <SectionTitle>{tr('satisfaction')}</SectionTitle>
+      <Card>
+        {q.isLoading && average == null ? <Loading /> : average == null ? (
+          <Text style={styles.muted}>Aucun avis étudiant pour le moment : la satisfaction apparaîtra dès les premiers retours.</Text>
+        ) : (
+          <>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16, flexWrap: 'wrap', marginBottom: 14 }}>
+              <Text style={{ fontSize: 36, fontWeight: '800', color: colors.heading }}>{average.toFixed(1)}<Text style={{ fontSize: 16, color: colors.muted }}> /5</Text></Text>
+              <View>
+                <Stars value={Math.round(average)} />
+                <Text style={[styles.muted, { fontSize: 12, marginTop: 4 }]}>
+                  {tr('average')}{count ? ` · ${count} ${tr('reviews')}` : ''}
+                  {q.isError ? ' · calcul local (endpoint indisponible)' : ''}
+                </Text>
+              </View>
+            </View>
+            {hasDist ? (
+              <>
+                <Text style={[styles.label, { marginBottom: 8 }]}>{tr('distribution')}</Text>
+                <Bars items={distribution} />
+              </>
+            ) : null}
+            {byTech.length > 0 ? (
+              <>
+                <Text style={[styles.label, { marginTop: 16, marginBottom: 8 }]}>{tr('byTechnician')}</Text>
+                {byTech.slice().sort((a: any, b: any) => (b.average || 0) - (a.average || 0)).map((x: any) => (
+                  <View key={x.name} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.border }}>
+                    <Text style={{ flex: 1, color: colors.text, fontWeight: '600' }}>{x.name}</Text>
+                    <Stars value={Math.round(x.average || 0)} />
+                    <Text style={{ fontWeight: '800', color: colors.heading }}>{Number(x.average).toFixed(1)}</Text>
+                    {x.count ? <Text style={[styles.muted, { fontSize: 12 }]}>({x.count})</Text> : null}
+                  </View>
+                ))}
+              </>
+            ) : null}
+          </>
+        )}
+      </Card>
+    </>
   );
 }
 
@@ -480,7 +576,7 @@ export function AdminDashboard({ nav }: { nav: Nav }) {
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
         {kpis.map((k) => (
           <Card key={k.label} style={{ flexGrow: 1, flexBasis: '18%', minWidth: 150 }}>
-            <Text style={{ fontSize: 26, fontWeight: '800', color: colors.navy }}>{k.value}</Text>
+            <Text style={{ fontSize: 26, fontWeight: '800', color: colors.heading }}>{k.value}</Text>
             <Text style={[styles.muted, { fontSize: 12 }]}>{k.label}</Text>
             {(k as any).hint ? <Text style={[styles.muted, { fontSize: 11 }]}>{(k as any).hint}</Text> : null}
           </Card>
@@ -511,7 +607,12 @@ export function AdminDashboard({ nav }: { nav: Nav }) {
       {incidentsQ.isLoading ? <Loading /> : incidentsQ.isError ? <ErrorBox error={incidentsQ.error} retry={() => incidentsQ.refetch()} />
         : (incidentsQ.data?.groups || asArray(incidentsQ.data)).length === 0 ? <Empty icon="layers" title="Aucun incident groupé" text="Lancez une détection depuis l’onglet Incidents." />
         : (incidentsQ.data?.groups || asArray(incidentsQ.data)).slice(0, 4).map((g: any, i: number) => <IncidentCard key={g.id || i} group={g} nav={nav} />)}
-      <View style={{ marginTop: 16 }}>
+      <SatisfactionSection tickets={tickets} />
+      <SectionTitle>Exports</SectionTitle>
+      <Card><CsvExportButtons kinds={['tickets', 'users']} /></Card>
+      <View style={{ height: 16 }} />
+      <GlobalSearch nav={nav} />
+      <View style={{ marginTop: 4 }}>
         <Btn label="Base de connaissances" variant="ghost" icon="book" onPress={() => nav.go('knowledge')} />
       </View>
     </Screen>

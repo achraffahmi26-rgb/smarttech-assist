@@ -32,6 +32,8 @@ const ACTION_LABELS: Record<string, string> = {
   FEEDBACK_SENT: "Avis de l'étudiant",
   APPOINTMENT_CREATED: "Rendez-vous planifié",
   APPOINTMENT_STATUS: "Rendez-vous mis à jour",
+  APPOINTMENT_RESCHEDULED: "Rendez-vous reporté",
+  APPOINTMENT_CANCELLED: "Rendez-vous annulé",
   REMOTE_REQUESTED: "Assistance à distance demandée",
   REMOTE_CONSENTED: "Assistance à distance acceptée par l'étudiant",
   REMOTE_REFUSED: "Assistance à distance refusée par l'étudiant",

@@ -7,10 +7,13 @@ import { useAuth } from './store';
 import { colors } from './theme';
 import { Icon } from './icons';
 import {
-  Avatar, Badge, Btn, Card, Chip, Confirm, Empty, ErrorBox, Field, FreeBanner, Loading, MiniStepper,
-  Nav, PriorityBadge, Screen, SectionTitle, Stars, StatusBadge, Stepper, SuccessBox, TicketCard,
-  ToggleRow, fmtDate, fullName, statusMeta, styles, timeAgo, useWide,
+  APPT_TYPES, Avatar, Badge, BellButton, Btn, Card, Chip, Confirm, Empty, ErrorBox, Field,
+  FreeBanner, GlobalSearch, KbFeedback, Loading, MiniStepper, Nav, PriorityBadge, Screen,
+  SectionTitle, Stars, StatusBadge, Stepper, SuccessBox, TicketCard, TicketCodeOpener,
+  TicketQrView, ToggleRow, apptTypeLabel, fmtDate, fullName, helpfulRateLabel,
+  notifPriorityMeta, statusMeta, styles, timeAgo, useUnreadCount, useWide,
 } from './components';
+import { rtlAlign, useT } from './i18n';
 
 const invalidate = (qc: any, keys: string[]) => keys.forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
 
@@ -23,17 +26,36 @@ const DEMO = [
 
 export function AuthScreen() {
   const setSession = useAuth((s) => s.setSession);
+  const sessionMessage = useAuth((s) => s.sessionMessage);
+  const { t: tr } = useT();
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  // 2FA : le serveur peut répondre { requires2fa: true } sans jeton.
+  const [needs2fa, setNeeds2fa] = useState(false);
+  const [code2fa, setCode2fa] = useState('');
+  const [pendingCreds, setPendingCreds] = useState<{ email: string; password: string } | null>(null);
+  const [pendingToken, setPendingToken] = useState<string | undefined>(undefined);
   const mut = useMutation({
-    mutationFn: (creds?: { email: string; password: string }) =>
-      mode === 'login' || creds
+    mutationFn: (creds?: { email: string; password: string }) => {
+      if (needs2fa && pendingCreds) {
+        return api.login({ ...pendingCreds, code: code2fa.trim(), ...(pendingToken ? { pendingToken } : {}) });
+      }
+      return mode === 'login' || creds
         ? api.login(creds || { email: email.trim(), password })
-        : api.register({ email: email.trim(), password, firstName, lastName }),
-    onSuccess: (d: any) => setSession(d.token, d.user),
+        : api.register({ email: email.trim(), password, firstName, lastName });
+    },
+    onSuccess: (d: any, creds) => {
+      if (d?.requires2fa || d?.requiresTwoFactor) {
+        setPendingCreds(creds || { email: email.trim(), password });
+        setPendingToken(d.pendingToken || d.tempToken || undefined);
+        setNeeds2fa(true);
+        return;
+      }
+      if (d?.token && d?.user) setSession(d.token, d.user);
+    },
   });
   return (
     <Screen>
@@ -43,33 +65,52 @@ export function AuthScreen() {
             <Icon name="wrench" size={26} color="#fff" />
           </View>
           <View>
-            <Text style={{ fontSize: 24, fontWeight: '800', color: colors.navy }}>SmartTech Assist</Text>
+            <Text style={{ fontSize: 24, fontWeight: '800', color: colors.heading }}>SmartTech Assist</Text>
             <Text style={styles.muted}>Support PC pour les étudiants EMSI</Text>
           </View>
         </View>
         <FreeBanner />
         <Card>
-          <Text style={[styles.h2, { marginBottom: 16 }]}>{mode === 'login' ? 'Connexion' : 'Créer un compte étudiant'}</Text>
+          <Text style={[styles.h2, { marginBottom: 16 }]}>{needs2fa ? tr('twoFactor') : mode === 'login' ? 'Connexion' : 'Créer un compte étudiant'}</Text>
+          {sessionMessage && !needs2fa ? <ErrorBox error={new Error(sessionMessage)} /> : null}
           {mut.isError ? <ErrorBox error={mut.error} /> : null}
+          {needs2fa ? (
+            <>
+              <Text style={[styles.muted, { marginBottom: 12 }]}>
+                Entrez le code à 6 chiffres de votre application d’authentification pour terminer la connexion.
+              </Text>
+              <Field label="Code de vérification" value={code2fa} onChangeText={setCode2fa}
+                placeholder="123456" keyboardType="number-pad" autoComplete="one-time-code" maxLength={8} />
+              <Btn label={tr('login')} loading={mut.isPending} disabled={code2fa.trim().length < 6}
+                onPress={() => mut.mutate(undefined)} />
+              <Pressable onPress={() => { setNeeds2fa(false); setCode2fa(''); setPendingCreds(null); }}
+                style={{ marginTop: 14, alignItems: 'center', paddingVertical: 6 }}>
+                <Text style={{ color: colors.accent, fontWeight: '700' }}>Retour à la connexion</Text>
+              </Pressable>
+            </>
+          ) : (
+            <>
           {mode === 'register' && (
             <>
-              <Field label="Prénom" value={firstName} onChangeText={setFirstName} placeholder="Votre prénom" />
-              <Field label="Nom" value={lastName} onChangeText={setLastName} placeholder="Votre nom" />
+              <Field label={tr('firstName')} value={firstName} onChangeText={setFirstName} placeholder="Votre prénom" />
+              <Field label={tr('lastName')} value={lastName} onChangeText={setLastName} placeholder="Votre nom" />
             </>
           )}
-          <Field label="E-mail" value={email} onChangeText={setEmail} placeholder="prenom.nom@emsi-edu.ma" autoCapitalize="none" keyboardType="email-address" />
-          <Field label="Mot de passe" value={password} onChangeText={setPassword} placeholder="••••••••" secureTextEntry />
+          <Field label={tr('email')} value={email} onChangeText={setEmail} placeholder="prenom.nom@emsi-edu.ma" autoCapitalize="none" keyboardType="email-address" />
+          <Field label={tr('password')} value={password} onChangeText={setPassword} placeholder="••••••••" secureTextEntry />
           <Btn
-            label={mode === 'login' ? 'Se connecter' : "S'inscrire"}
+            label={mode === 'login' ? tr('login') : tr('register')}
             loading={mut.isPending}
             disabled={!email || !password || (mode === 'register' && (!firstName || !lastName))}
             onPress={() => mut.mutate(undefined)}
           />
-          <Pressable onPress={() => setMode(mode === 'login' ? 'register' : 'login')} style={{ marginTop: 14, alignItems: 'center' }}>
+          <Pressable onPress={() => setMode(mode === 'login' ? 'register' : 'login')} style={{ marginTop: 14, alignItems: 'center', paddingVertical: 6 }}>
             <Text style={{ color: colors.accent, fontWeight: '700' }}>
               {mode === 'login' ? 'Pas encore de compte ? S’inscrire' : 'Déjà un compte ? Se connecter'}
             </Text>
           </Pressable>
+            </>
+          )}
         </Card>
         <Text style={[styles.label, { marginTop: 20 }]}>Comptes de démonstration (local)</Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -145,6 +186,7 @@ function notifText(n: any): { title: string; body?: string } {
 
 /* ---------------- HOME (étudiant) — forme approuvée par Fahmi ---------------- */
 export function HomeScreen({ nav }: { nav: Nav }) {
+  const { lang, t: tr } = useT();
   const user = useAuth((s) => s.user)!;
   const [q, setQ] = useState('');
   const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
@@ -160,7 +202,7 @@ export function HomeScreen({ nav }: { nav: Nav }) {
   });
   const incident = asArray(incidentsQ.data)[0];
   const tickets = asArray(ticketsQ.data);
-  const unread = asArray(notifQ.data).filter((n: any) => !n.readAt && !n.isRead).length;
+  const { data: unread = 0 } = useUnreadCount();
   const latest = tickets[0];
   const pendingQuote = tickets.flatMap((t: any) => (t.quotes || []).filter((x: any) => ['PENDING', 'EN_ATTENTE'].includes(String(x.status || '').toUpperCase())).map((x: any) => ({ t, x })))[0]
     || tickets.find((t: any) => t.status === 'EN_ATTENTE_APPROBATION');
@@ -168,9 +210,9 @@ export function HomeScreen({ nav }: { nav: Nav }) {
   const openCount = tickets.filter((t: any) => !['RESOLU', 'CLOTURE', 'ANNULE'].includes(t.status)).length;
   const counts = statusCountsOf(dash, tickets);
   const statusChips = [
-    { label: 'En cours', value: counts.open, color: colors.teal, bg: colors.tealSoft },
-    { label: 'En attente de moi', value: counts.waiting, color: colors.purple, bg: colors.purpleSoft },
-    { label: 'Résolus', value: counts.resolved, color: colors.green, bg: colors.greenSoft },
+    { label: statusMeta('EN_COURS').label, value: counts.open, color: colors.teal, bg: colors.tealSoft },
+    { label: tr('waiting'), value: counts.waiting, color: colors.purple, bg: colors.purpleSoft },
+    { label: tr('resolved'), value: counts.resolved, color: colors.green, bg: colors.greenSoft },
     ...(counts.cancelled > 0 ? [{ label: 'Annulés', value: counts.cancelled, color: colors.slate, bg: colors.slateSoft }] : []),
   ];
   const nextAppt = dashNextAppt || asArray(apptsQ.data)
@@ -192,63 +234,59 @@ export function HomeScreen({ nav }: { nav: Nav }) {
     .filter((a: any, i: number, arr: any[]) => arr.findIndex((x: any) => alertText(x) === alertText(a)) === i);
   const unreadSorted = (list: any[]) => list
     .filter((n: any) => !n.readAt && !n.isRead)
-    .sort((a: any, b: any) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+    .sort((a: any, b: any) =>
+      notifPriorityMeta(a).rank - notifPriorityMeta(b).rank
+      || new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
   const dashNotifs = unreadSorted(dashList(dash, ['importantNotifications', 'notifications']));
   const importantNotifs = dashNotifs.length ? dashNotifs : unreadSorted(asArray(notifQ.data));
   const quick = [
-    { icon: 'ticket', label: 'Mes tickets', meta: `${openCount} en cours`, go: () => nav.setTab('tickets') },
-    { icon: 'calendar', label: 'Rendez-vous', meta: 'Réserver un créneau', go: () => nav.go('appointments') },
-    { icon: 'help', label: "Centre d'aide", meta: 'Guides pas à pas', go: () => nav.go('help') },
-    { icon: 'laptop', label: 'Mon PC', meta: 'Historique réparations', go: () => nav.go('mypc') },
+    { icon: 'ticket', label: tr('myTickets'), meta: `${openCount} ${tr('inProgress')}`, go: () => nav.setTab('tickets') },
+    { icon: 'calendar', label: tr('appointments'), meta: tr('bookSlot'), go: () => nav.go('appointments') },
+    { icon: 'help', label: tr('helpCenter'), meta: tr('stepGuides'), go: () => nav.go('help') },
+    { icon: 'laptop', label: tr('myPc'), meta: tr('repairHistory'), go: () => nav.go('mypc') },
   ];
   return (
     <Screen>
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: 22 }}>
         <View style={{ flex: 1 }}>
-          <Text style={{ color: colors.muted, fontSize: 14 }}>Bonjour,</Text>
-          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.navy }}>{user.firstName}</Text>
+          <Text style={[{ color: colors.muted, fontSize: 14 }, rtlAlign(lang)]}>{tr('hello')}</Text>
+          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.heading }}>{user.firstName}</Text>
         </View>
-        <Pressable onPress={() => nav.go('notifications')} accessibilityLabel="Notifications"
-          style={{ width: 46, height: 46, borderRadius: 23, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: '#ECE9DF' }}>
-          <Icon name="bell" size={21} color={colors.navy} />
-          {unread > 0 && (
-            <View style={{ position: 'absolute', top: 8, right: 10, width: 10, height: 10, borderRadius: 5, backgroundColor: colors.teal, borderWidth: 1.5, borderColor: '#fff' }} />
-          )}
-        </Pressable>
+        <BellButton nav={nav} />
       </View>
 
-      <Text style={{ fontSize: 30, lineHeight: 36, fontWeight: '800', color: colors.navy, marginBottom: 16 }}>
-        Quel problème{'\n'}avez-vous ?
+      <Text style={[{ fontSize: 30, lineHeight: 36, fontWeight: '800', color: colors.heading, marginBottom: 16 }, rtlAlign(lang)]}>
+        {tr('whatProblem')}
       </Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 16, paddingHorizontal: 16, marginBottom: 16 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder, borderRadius: 16, paddingHorizontal: 16, marginBottom: 16 }}>
         <Pressable onPress={() => nav.go('help', { q })} accessibilityLabel="Rechercher">
           <Icon name="search" size={18} color={colors.muted} />
         </Pressable>
         <TextInput
-          value={q} onChangeText={setQ} placeholder="Rechercher un problème…"
-          placeholderTextColor="#9AA7AE" style={{ flex: 1, paddingVertical: 15, fontSize: 15, color: colors.text }}
+          value={q} onChangeText={setQ} placeholder={tr('searchProblem')}
+          placeholderTextColor={colors.placeholder} style={{ flex: 1, paddingVertical: 15, fontSize: 15, color: colors.text }}
           onSubmitEditing={() => nav.go('help', { q })}
           returnKeyType="search"
         />
       </View>
 
       <View style={{ backgroundColor: colors.navy, borderRadius: 24, padding: 22, marginBottom: 16 }}>
-        <View style={{ alignSelf: 'flex-start', backgroundColor: colors.teal, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>
-          <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 }}>ASSISTANT IA</Text>
+        <View style={{ alignSelf: 'flex-start', backgroundColor: colors.accentSolid, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>
+          <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 }}>{tr('aiAssistant')}</Text>
         </View>
-        <Text style={{ color: '#fff', fontSize: 23, fontWeight: '800', marginTop: 14 }}>Diagnostic intelligent</Text>
-        <Text style={{ color: '#A9BECB', marginTop: 6, marginBottom: 18, lineHeight: 21, fontSize: 15 }}>
+        <Text style={{ color: '#fff', fontSize: 23, fontWeight: '800', marginTop: 14 }}>{tr('smartDiagnosis')}</Text>
+        <Text style={{ color: colors.onNavySoft, marginTop: 6, marginBottom: 18, lineHeight: 21, fontSize: 15 }}>
           Décrivez le problème, l’IA vous guide étape par étape avant de déranger un technicien.
         </Text>
-        <Pressable onPress={() => nav.setTab('ai')} style={{ backgroundColor: colors.bg, borderRadius: 14, paddingVertical: 15, alignItems: 'center' }}>
-          <Text style={{ color: colors.navy, fontWeight: '800', fontSize: 15 }}>Commencer le diagnostic</Text>
+        <Pressable onPress={() => nav.setTab('ai')} style={({ pressed }) => [{ backgroundColor: colors.pearl, borderRadius: 14, paddingVertical: 15, alignItems: 'center' }, pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] }]}>
+          <Text style={{ color: '#0B3048', fontWeight: '800', fontSize: 15 }}>{tr('startDiagnosis')}</Text>
         </Pressable>
       </View>
 
       {pendingQuote && (
-        <Pressable onPress={() => nav.go('ticket', { id: (pendingQuote as any).t?.id || (pendingQuote as any).id })} style={{ backgroundColor: colors.quoteAmber, borderWidth: 1, borderColor: '#F0D9A8', borderRadius: 20, padding: 16, marginBottom: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+        <Pressable onPress={() => nav.go('ticket', { id: (pendingQuote as any).t?.id || (pendingQuote as any).id })} style={{ backgroundColor: colors.quoteAmber, borderWidth: 1, borderColor: colors.amberBorder, borderRadius: 20, padding: 16, marginBottom: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
           <Icon name="alert-circle" size={22} color={colors.orange} />
-          <Text style={{ flex: 1, color: '#7A4A08' }}>
+          <Text style={{ flex: 1, color: colors.amberText }}>
             <Text style={{ fontWeight: '800' }}>Un devis de pièce attend votre décision.</Text> Aucune pièce ne sera remplacée sans votre accord explicite.
           </Text>
           <Icon name="chevron-right" size={20} color={colors.orange} />
@@ -256,9 +294,9 @@ export function HomeScreen({ nav }: { nav: Nav }) {
       )}
 
       {incident && (
-        <Pressable onPress={() => nav.go('incidents')} style={{ backgroundColor: colors.orangeSoft, borderWidth: 1, borderColor: '#F0D9A8', borderRadius: 20, padding: 16, marginBottom: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+        <Pressable onPress={() => nav.go('incidents')} style={{ backgroundColor: colors.orangeSoft, borderWidth: 1, borderColor: colors.amberBorder, borderRadius: 20, padding: 16, marginBottom: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
           <Icon name="users-round" size={24} color={colors.orange} />
-          <Text style={{ flex: 1, color: '#7A4A08', lineHeight: 20 }}>
+          <Text style={{ flex: 1, color: colors.amberText, lineHeight: 20 }}>
             <Text style={{ fontWeight: '800' }}>{incident.affectedCount} étudiant(s) concernés</Text> par un problème similaire au vôtre ?
             Signalez-vous en un geste, sans ticket en double.
           </Text>
@@ -272,7 +310,7 @@ export function HomeScreen({ nav }: { nav: Nav }) {
             <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: colors.tealSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
               <Icon name={c.icon} size={21} color={colors.teal} />
             </View>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.navy }}>{c.label}</Text>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.heading }}>{c.label}</Text>
             <Text style={[styles.muted, { fontSize: 13, marginTop: 3 }]}>{c.meta}</Text>
           </Card>
         ))}
@@ -285,7 +323,7 @@ export function HomeScreen({ nav }: { nav: Nav }) {
         ) : (
           <Card onPress={() => nav.go('ticket', { id: latest.id })} style={{ borderRadius: 20, padding: 20, marginBottom: 16 }}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
-              <Text style={{ flex: 1, fontSize: 17, fontWeight: '800', color: colors.navy }} numberOfLines={2}>{latest.title}</Text>
+              <Text style={{ flex: 1, fontSize: 17, fontWeight: '800', color: colors.heading }} numberOfLines={2}>{latest.title}</Text>
               <StatusBadge status={latest.status} />
             </View>
             <Text style={[styles.muted, { fontSize: 13, marginTop: 6 }]}>
@@ -295,14 +333,14 @@ export function HomeScreen({ nav }: { nav: Nav }) {
           </Card>
         )}
       {/* --- Sections décisionnelles (dashboard role-aware, replis locaux) --- */}
-      <SectionTitle>Vue d’ensemble</SectionTitle>
+      <SectionTitle>{tr('overviewSection')}</SectionTitle>
       <Card style={{ borderRadius: 20, padding: 18, marginBottom: 12 }}>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {statusChips.map((c) => (
             <Pressable key={c.label} onPress={() => nav.setTab('tickets')}
               style={{ flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: c.bg, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8 }}>
               <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.color }} />
-              <Text style={{ color: colors.navy, fontWeight: '700', fontSize: 13 }}>{c.label} · {c.value}</Text>
+              <Text style={{ color: colors.heading, fontWeight: '700', fontSize: 13 }}>{c.label} · {c.value}</Text>
             </Pressable>
           ))}
         </View>
@@ -321,7 +359,7 @@ export function HomeScreen({ nav }: { nav: Nav }) {
             <Icon name="calendar" size={21} color={colors.teal} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.navy }}>Prochaine intervention</Text>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.heading }}>{tr('nextIntervention')}</Text>
             {nextAppt ? (
               <Text style={[styles.muted, { fontSize: 13, marginTop: 3, lineHeight: 19 }]}>
                 {fmtDate(nextAppt.startsAt || nextAppt.startAt || nextAppt.date)}
@@ -344,7 +382,7 @@ export function HomeScreen({ nav }: { nav: Nav }) {
           <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: colors.tealSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
             <Icon name="wrench" size={21} color={colors.teal} />
           </View>
-          <Text style={{ fontSize: 16, fontWeight: '800', color: colors.navy }}>Historique de réparations</Text>
+          <Text style={{ fontSize: 16, fontWeight: '800', color: colors.heading }}>{tr('repairHistory')}</Text>
           <Text style={[styles.muted, { fontSize: 13, marginTop: 3, lineHeight: 19 }]}>
             {repairCount > 0
               ? `${repairCount} réparation(s)${latestRepair ? ` · dernière : ${latestRepair.summary || latestRepair.title || latestRepair.ticket?.title || fmtDate(latestRepair.createdAt || latestRepair.date)}` : ''}`
@@ -355,7 +393,7 @@ export function HomeScreen({ nav }: { nav: Nav }) {
           <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: healthAlerts.length ? colors.orangeSoft : colors.tealSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
             <Icon name="heart-pulse" size={21} color={healthAlerts.length ? colors.orange : colors.teal} />
           </View>
-          <Text style={{ fontSize: 16, fontWeight: '800', color: colors.navy }}>Santé du PC</Text>
+          <Text style={{ fontSize: 16, fontWeight: '800', color: colors.heading }}>{tr('pcHealth')}</Text>
           {healthAlerts.length > 0 ? (
             <View style={{ marginTop: 4, gap: 4 }}>
               {healthAlerts.slice(0, 3).map((a: any, i: number) => (
@@ -374,9 +412,9 @@ export function HomeScreen({ nav }: { nav: Nav }) {
       <Card style={{ borderRadius: 20, padding: 18, marginBottom: 16 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: importantNotifs.length ? 8 : 0 }}>
           <Icon name="bell" size={19} color={colors.teal} />
-          <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.navy }}>Notifications importantes</Text>
+          <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.heading }}>{tr('importantNotifs')}{unread > 0 ? ` · ${unread}` : ''}</Text>
           <Pressable onPress={() => nav.go('notifications')}>
-            <Text style={{ color: colors.accent, fontWeight: '700', fontSize: 13 }}>Tout voir →</Text>
+            <Text style={{ color: colors.accent, fontWeight: '700', fontSize: 13 }}>{tr('seeAll')}</Text>
           </Pressable>
         </View>
         {importantNotifs.length === 0 ? (
@@ -387,7 +425,11 @@ export function HomeScreen({ nav }: { nav: Nav }) {
           return (
             <Pressable key={n.id || i} onPress={() => (ticketId ? nav.go('ticket', { id: ticketId }) : nav.go('notifications'))}
               style={{ paddingVertical: 9, borderTopWidth: i > 0 ? 1 : 0, borderTopColor: colors.border }}>
-              <Text style={{ color: colors.text, fontWeight: '700', lineHeight: 20 }} numberOfLines={2}>{title}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Text style={{ flex: 1, color: colors.text, fontWeight: '700', lineHeight: 20 }} numberOfLines={2}>{title}</Text>
+                {String(n.priority || '').toUpperCase() === 'HIGH'
+                  ? <Badge label={notifPriorityMeta(n).label} color={colors.red} bg={colors.redSoft} /> : null}
+              </View>
               {body ? <Text style={[styles.muted, { fontSize: 13, marginTop: 2 }]} numberOfLines={2}>{body}</Text> : null}
               <Text style={[styles.muted, { fontSize: 12, marginTop: 2 }]}>{fmtDate(n.createdAt)}{ticketId ? ' · ouvrir le ticket' : ''}</Text>
             </Pressable>
@@ -407,7 +449,8 @@ const FILTERS = [
   { key: 'waiting', label: 'En attente', match: (t: any) => ['EN_ATTENTE_ETUDIANT', 'EN_ATTENTE_APPROBATION'].includes(t.status) },
   { key: 'done', label: 'Résolus', match: (t: any) => ['RESOLU', 'CLOTURE'].includes(t.status) },
 ];
-export function TicketsScreen({ nav, title = 'Mes tickets' }: { nav: Nav; title?: string }) {
+export function TicketsScreen({ nav, title }: { nav: Nav; title?: string }) {
+  const { t: tr } = useT();
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
   const q = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
@@ -415,7 +458,7 @@ export function TicketsScreen({ nav, title = 'Mes tickets' }: { nav: Nav; title?
   const list = all.filter(FILTERS.find((f) => f.key === filter)!.match)
     .filter((t: any) => !search || `${t.title} ${t.code || ''} ${t.category?.name || ''}`.toLowerCase().includes(search.toLowerCase()));
   return (
-    <Screen title={title} subtitle="Suivez l’avancement de vos demandes, en langage simple.">
+    <Screen title={title || tr('myTickets')} subtitle="Suivez l’avancement de vos demandes, en langage simple.">
       <View style={{ flexDirection: 'row', gap: 8, marginBottom: 12 }}>
         <View style={{ flex: 1 }}><Field placeholder="Rechercher un ticket…" value={search} onChangeText={setSearch} /></View>
         <Btn label="Nouveau" icon="plus" onPress={() => nav.go('createTicket')} style={{ alignSelf: 'flex-start' }} />
@@ -423,6 +466,7 @@ export function TicketsScreen({ nav, title = 'Mes tickets' }: { nav: Nav; title?
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 12 }}>
         {FILTERS.map((f) => <Chip key={f.key} label={`${f.label} (${all.filter(f.match).length})`} active={filter === f.key} onPress={() => setFilter(f.key)} />)}
       </ScrollView>
+      <TicketCodeOpener nav={nav} />
       {q.isLoading ? <Loading /> : q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} />
         : list.length === 0 ? <Empty icon="ticket" title="Aucun ticket ici" text="Rien dans cette catégorie pour le moment." action={<Btn label="Créer un ticket" icon="plus" onPress={() => nav.go('createTicket')} />} />
         : list.map((t: any) => <TicketCard key={t.id} ticket={t} onPress={() => nav.go('ticket', { id: t.id })} />)}
@@ -599,7 +643,7 @@ function timelineMeta(actionRaw: any, item: any): { label: string; icon: string;
   if (/ATTACH|PIECE_JOINTE|UPLOAD|FICHIER/.test(a))
     return { label: 'Pièce jointe ajoutée', icon: 'paperclip', color: colors.slate, bg: colors.slateSoft };
   if (/CREAT|OUVERT|SOUMIS/.test(a))
-    return { label: 'Ticket créé', icon: 'ticket', color: colors.navy, bg: colors.accentSoft };
+    return { label: 'Ticket créé', icon: 'ticket', color: colors.heading, bg: colors.accentSoft };
   if (/STATUS|STATUT/.test(a))
     return { label: 'Statut mis à jour', icon: 'refresh', color: colors.accent, bg: colors.accentSoft };
   return { label: 'Mise à jour', icon: 'clock', color: colors.accent, bg: colors.accentSoft };
@@ -652,7 +696,7 @@ function buildTimeline(t: any): any[] {
   if (items.length === 0 && t.createdAt) {
     items.push({
       id: 'tl-created', label: 'Ticket créé', icon: 'ticket',
-      color: colors.navy, bg: colors.accentSoft,
+      color: colors.heading, bg: colors.accentSoft,
       detail: t.title || undefined,
       actor: t.student ? `${fullName(t.student)} (Étudiant)` : undefined,
       createdAt: t.createdAt, order: 0,
@@ -684,7 +728,7 @@ function TicketTimeline({ ticket }: { ticket: any }) {
               ) : null}
             </View>
             <View style={{ flex: 1, paddingBottom: i < items.length - 1 ? 18 : 2 }}>
-              <Text style={{ color: colors.navy, fontWeight: '800', lineHeight: 20 }}>{item.label}</Text>
+              <Text style={{ color: colors.heading, fontWeight: '800', lineHeight: 20 }}>{item.label}</Text>
               {item.detail ? <Text style={[styles.muted, { marginTop: 2, lineHeight: 20 }]}>{item.detail}</Text> : null}
               <Text style={[styles.muted, { fontSize: 12, marginTop: 3 }]}>
                 {[item.actor, item.createdAt ? fmtDate(item.createdAt) : null].filter(Boolean).join(' · ')}
@@ -702,7 +746,9 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
   const user = useAuth((s) => s.user)!;
   const isStaff = user.role !== 'STUDENT';
   const id = params.id;
+  const { t: tr } = useT();
   const q = useQuery({ queryKey: ['ticket', id], queryFn: () => api.ticket(id) });
+  const qrQ = useQuery({ queryKey: ['ticket-qr', id], queryFn: () => api.ticketQr(id), retry: 0 });
   const techsQ = useQuery({ queryKey: ['technicians'], queryFn: () => api.technicians(), enabled: user.role === 'ADMIN' });
   const [msg, setMsg] = useState('');
   const [rating, setRating] = useState(0);
@@ -734,8 +780,8 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
         <View style={styles.badgeRow}>
           <StatusBadge status={t.status} />
           <PriorityBadge ticket={t} />
-          {t.category?.name ? <Badge label={t.category.name} color={colors.primary} bg={colors.accentSoft} /> : null}
-          {t.isOverdue ? <Badge label="⚠ Délai dépassé" color="#fff" bg={colors.red} /> : null}
+          {t.category?.name ? <Badge label={t.category.name} color={colors.heading} bg={colors.accentSoft} /> : null}
+          {t.isOverdue ? <Badge label="⚠ Délai dépassé" color="#fff" bg={colors.redSolid} /> : null}
         </View>
         <MiniStepper status={t.status} />
         <Text style={{ marginTop: 12, color: colors.text, lineHeight: 21 }}>{meta.explain}</Text>
@@ -758,6 +804,20 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
         )}
       </Card>
 
+      <Card style={{ marginTop: 16 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+          <Icon name="scan" size={20} color={colors.teal} />
+          <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.heading }}>{tr('ticketQr')}</Text>
+        </View>
+        <TicketQrView
+          code={String(qrQ.data?.code || t.code || '').replace(/^#/, '') || undefined}
+          payload={qrQ.data?.payload || `smarttech://ticket/${String(t.code || id).replace(/^#/, '')}`}
+        />
+        <Text style={[styles.muted, { fontSize: 12, textAlign: 'center', marginTop: 10 }]}>
+          Montrez ce code au technicien : il l’ouvre en le scannant ou en saisissant le code.
+        </Text>
+      </Card>
+
       {(t.incidents || []).map((link: any) => {
         const g = link.group || link;
         const affected = new Set([
@@ -768,7 +828,7 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
           <Card key={g.id} style={{ marginTop: 16, borderLeftWidth: 4, borderLeftColor: colors.orange }}>
             <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
               <Icon name="users-round" size={22} color={colors.orange} />
-              <Text style={{ flex: 1, fontWeight: '800', color: colors.navy }}>{g.title}</Text>
+              <Text style={{ flex: 1, fontWeight: '800', color: colors.heading }}>{g.title}</Text>
               <Badge label={`${affected} concerné(s)`} color={colors.orange} bg={colors.orangeSoft} />
             </View>
             <Text style={[styles.muted, { marginTop: 8, lineHeight: 20 }]}>
@@ -810,16 +870,16 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
               <Text style={{ flex: 1, color: '#fff', fontSize: 17, fontWeight: '800' }}>
                 {user.role === 'STUDENT' ? "Devis pièce — vu par l'étudiant" : 'Devis pièce'}
               </Text>
-              <Badge label={pending ? 'EN ATTENTE' : String(quoteItem.status || '').toUpperCase()} color="#fff" bg={pending ? colors.orange : colors.teal} />
+              <Badge label={pending ? 'EN ATTENTE' : String(quoteItem.status || '').toUpperCase()} color="#fff" bg={pending ? colors.orangeSolid : colors.accentSolid} />
             </View>
-            {quoteItem.description ? <Text style={{ color: '#A9BECB', marginTop: 8, lineHeight: 20 }}>{quoteItem.description}</Text> : null}
+            {quoteItem.description ? <Text style={{ color: colors.onNavySoft, marginTop: 8, lineHeight: 20 }}>{quoteItem.description}</Text> : null}
             <View style={{ marginTop: 16, gap: 12 }}>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-                <Text style={{ color: '#D7E2EA', flex: 1 }}>{quoteItem.partName}{quoteItem.isEstimate ? ' (estimatif)' : ''}</Text>
+                <Text style={{ color: colors.onNavyMid, flex: 1 }}>{quoteItem.partName}{quoteItem.isEstimate ? ' (estimatif)' : ''}</Text>
                 <Text style={{ color: '#fff', fontWeight: '800' }}>{quoteItem.priceMad} MAD</Text>
               </View>
               <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
-                <Text style={{ color: '#D7E2EA', flex: 1 }}>Diagnostic + main-d’œuvre</Text>
+                <Text style={{ color: colors.onNavyMid, flex: 1 }}>Diagnostic + main-d’œuvre</Text>
                 <Text style={{ color: '#fff', fontWeight: '800' }}>0 MAD</Text>
               </View>
               <View style={{ borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.22)', paddingTop: 12, flexDirection: 'row', justifyContent: 'space-between', gap: 12 }}>
@@ -829,7 +889,7 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
             </View>
             {pending && user.role === 'STUDENT' && (
               <View style={{ flexDirection: 'row', gap: 12, marginTop: 18 }}>
-                <Pressable style={{ flex: 1, backgroundColor: colors.teal, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}
+                <Pressable style={{ flex: 1, backgroundColor: colors.accentSolid, borderRadius: 14, paddingVertical: 14, alignItems: 'center' }}
                   onPress={() => setConfirm({
                     title: 'Accepter ce devis ?', text: `Vous acceptez le remplacement de « ${quoteItem.partName} » pour ${quoteItem.priceMad} MAD (main-d’œuvre : 0 MAD, gratuite).`,
                     confirmLabel: 'Oui, j’accepte', run: () => act.mutate(() => api.quoteDecision(quoteItem.id, 'ACCEPTED')),
@@ -845,7 +905,7 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
                 </Pressable>
               </View>
             )}
-            <Text style={{ color: '#8FA9BC', fontSize: 13, lineHeight: 19, marginTop: 16 }}>
+            <Text style={{ color: colors.onNavyFaint, fontSize: 13, lineHeight: 19, marginTop: 16 }}>
               Aucun remplacement sans l’accord explicite de l’étudiant.
               {quoteItem.isEstimate ? ' Prix estimatif confirmé par le technicien avant tout remplacement.' : ''}
               {' '}Main-d’œuvre : 0 MAD (gratuite).
@@ -903,14 +963,32 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
           {messages.map((m: any) => {
             const mine = m.author?.id === user.id || m.authorId === user.id || m.senderId === user.id;
             const authorRole = m.author?.role || m.authorRole;
+            const isTech = authorRole === 'TECHNICIAN' || authorRole === 'ADMIN';
             return (
-              <View key={m.id} style={{ alignSelf: mine ? 'flex-end' : 'flex-start', maxWidth: '88%', backgroundColor: mine ? colors.navy : '#fff', borderWidth: 1, borderColor: colors.border, borderRadius: 14, padding: 12 }}>
-                <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginBottom: 4 }}>
-                  <Text style={{ fontWeight: '700', fontSize: 12, color: mine ? '#BFD3E4' : colors.muted }}>{m.author ? fullName(m.author) : mine ? 'Vous' : 'SmartTech'}</Text>
-                  {authorRole === 'TECHNICIAN' ? <Badge label="Technicien" color={colors.accent} bg={colors.accentSoft} /> : null}
+              <View key={m.id} style={{ flexDirection: mine ? 'row-reverse' : 'row', gap: 8, alignItems: 'flex-end' }}>
+                <Avatar user={m.author || (mine ? user : { firstName: 'S', lastName: 'T' })} size={30} />
+                <View style={{
+                  maxWidth: '82%', padding: 12, borderWidth: 1,
+                  backgroundColor: mine ? colors.navy : colors.card,
+                  borderColor: mine ? colors.navy : colors.cardBorder,
+                  borderRadius: 16,
+                  borderBottomRightRadius: mine ? 4 : 16,
+                  borderBottomLeftRadius: mine ? 16 : 4,
+                }}>
+                  <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center', marginBottom: 4, flexWrap: 'wrap' }}>
+                    <Text style={{ fontWeight: '700', fontSize: 12, color: mine ? colors.bubbleMineMeta : colors.muted }}>
+                      {mine ? 'Vous' : m.author ? fullName(m.author) : 'SmartTech'}
+                    </Text>
+                    {isTech && !mine ? (
+                      <Badge label={authorRole === 'ADMIN' ? 'Administrateur' : 'Technicien'} color={colors.accent} bg={colors.accentSoft} />
+                    ) : null}
+                    {authorRole === 'STUDENT' && !mine ? <Badge label="Étudiant" color={colors.slate} bg={colors.slateSoft} /> : null}
+                  </View>
+                  <Text selectable style={{ color: mine ? '#fff' : colors.text, lineHeight: 20 }}>{m.body || m.content}</Text>
+                  <Text style={{ fontSize: 11, color: mine ? colors.onNavySoft : colors.muted, marginTop: 6, textAlign: mine ? 'right' : 'left' }}>
+                    {timeAgo(m.createdAt)} · {fmtDate(m.createdAt)}
+                  </Text>
                 </View>
-                <Text style={{ color: mine ? '#fff' : colors.text, lineHeight: 20 }}>{m.body || m.content}</Text>
-                <Text style={{ fontSize: 11, color: mine ? '#9FB6C9' : colors.muted, marginTop: 4 }}>{fmtDate(m.createdAt)}</Text>
               </View>
             );
           })}
@@ -1073,28 +1151,40 @@ function normalizeDiagnosis(d: any, fallbackText: string): AiMsg {
   };
 }
 
-const DIAGNOSIS_STATUS_FR: Record<string, { label: string; color: string; bg: string }> = {
-  EN_COURS: { label: 'En cours', color: colors.teal, bg: colors.tealSoft },
-  IN_PROGRESS: { label: 'En cours', color: colors.teal, bg: colors.tealSoft },
-  ACTIVE: { label: 'En cours', color: colors.teal, bg: colors.tealSoft },
-  OUVERTE: { label: 'En cours', color: colors.teal, bg: colors.tealSoft },
-  RESOLU: { label: 'Résolu', color: colors.green, bg: colors.greenSoft },
-  RESOLUE: { label: 'Résolu', color: colors.green, bg: colors.greenSoft },
-  RESOLVED: { label: 'Résolu', color: colors.green, bg: colors.greenSoft },
-  ESCALADE: { label: 'Transféré à un technicien', color: colors.orange, bg: colors.orangeSoft },
-  ESCALATED: { label: 'Transféré à un technicien', color: colors.orange, bg: colors.orangeSoft },
-  TRANSFERE: { label: 'Transféré à un technicien', color: colors.orange, bg: colors.orangeSoft },
-  EXHAUSTED: { label: 'Solutions épuisées', color: colors.orange, bg: colors.orangeSoft },
-  EPUISE: { label: 'Solutions épuisées', color: colors.orange, bg: colors.orangeSoft },
-  ABANDONNE: { label: 'Abandonné', color: colors.slate, bg: colors.slateSoft },
-  CLOTURE: { label: 'Clôturé', color: colors.slate, bg: colors.slateSoft },
+// Libellés seuls au niveau module ; couleurs lues dans la palette active
+// à chaque appel (sinon le mode sombre garderait les couleurs claires).
+const DIAGNOSIS_STATUS_FR: Record<string, { label: string; tone: 'teal' | 'green' | 'orange' | 'slate' }> = {
+  EN_COURS: { label: 'En cours', tone: 'teal' },
+  IN_PROGRESS: { label: 'En cours', tone: 'teal' },
+  ACTIVE: { label: 'En cours', tone: 'teal' },
+  OUVERTE: { label: 'En cours', tone: 'teal' },
+  RESOLU: { label: 'Résolu', tone: 'green' },
+  RESOLUE: { label: 'Résolu', tone: 'green' },
+  RESOLVED: { label: 'Résolu', tone: 'green' },
+  ESCALADE: { label: 'Transféré à un technicien', tone: 'orange' },
+  ESCALATED: { label: 'Transféré à un technicien', tone: 'orange' },
+  TRANSFERE: { label: 'Transféré à un technicien', tone: 'orange' },
+  EXHAUSTED: { label: 'Solutions épuisées', tone: 'orange' },
+  EPUISE: { label: 'Solutions épuisées', tone: 'orange' },
+  ABANDONNE: { label: 'Abandonné', tone: 'slate' },
+  CLOTURE: { label: 'Clôturé', tone: 'slate' },
 };
 function diagnosisStatusMeta(status?: string) {
   const key = String(status || '').toUpperCase();
-  return DIAGNOSIS_STATUS_FR[key] || {
-    label: status ? String(status).replace(/_/g, ' ').toLowerCase() : 'Statut inconnu',
-    color: colors.muted, bg: colors.slateSoft,
+  const m = DIAGNOSIS_STATUS_FR[key];
+  if (!m) {
+    return {
+      label: status ? String(status).replace(/_/g, ' ').toLowerCase() : 'Statut inconnu',
+      color: colors.muted, bg: colors.slateSoft,
+    };
+  }
+  const tones = {
+    teal: { color: colors.teal, bg: colors.tealSoft },
+    green: { color: colors.green, bg: colors.greenSoft },
+    orange: { color: colors.orange, bg: colors.orangeSoft },
+    slate: { color: colors.slate, bg: colors.slateSoft },
   };
+  return { label: m.label, ...tones[m.tone] };
 }
 
 export function AiScreen({ nav }: { nav: Nav }) {
@@ -1223,11 +1313,11 @@ export function AiScreen({ nav }: { nav: Nav }) {
         const done = !!doneSteps[key];
         const label = typeof s === 'string' ? s : s?.text || JSON.stringify(s);
         return (
-          <View key={key} style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderLeftWidth: 4, borderLeftColor: colors.teal, borderRadius: 16, padding: 16 }}>
-            <Text style={{ fontWeight: '800', color: colors.navy, fontSize: 15, marginBottom: 6 }}>Étape {si + 1}</Text>
+          <View key={key} style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder, borderLeftWidth: 4, borderLeftColor: colors.teal, borderRadius: 16, padding: 16 }}>
+            <Text style={{ fontWeight: '800', color: colors.heading, fontSize: 15, marginBottom: 6 }}>Étape {si + 1}</Text>
             <Text style={{ color: colors.text, lineHeight: 21, textDecorationLine: done ? 'line-through' : 'none' }}>{label}</Text>
             <Pressable onPress={() => setDoneSteps({ ...doneSteps, [key]: !done })}
-              style={{ alignSelf: 'flex-start', marginTop: 12, backgroundColor: done ? colors.navy : colors.teal, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 9 }}>
+              style={{ alignSelf: 'flex-start', marginTop: 12, backgroundColor: done ? colors.navy : colors.accentSolid, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 9 }}>
               <Text style={{ color: '#fff', fontWeight: '800' }}>{done ? 'Fait ✓' : 'Fait'}</Text>
             </Pressable>
           </View>
@@ -1309,7 +1399,7 @@ export function AiScreen({ nav }: { nav: Nav }) {
               : (m.steps || []);
             const showResultButtons = isLast && !!sessionId && !ended && !m.exhausted && currentSteps.length > 0;
             return (
-              <View key={i} style={{ alignSelf: 'flex-start', maxWidth: '92%', backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 20, padding: 18, width: currentSteps.length || hasSolutions ? '92%' : undefined }}>
+              <View key={i} style={{ alignSelf: 'flex-start', maxWidth: '92%', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder, borderRadius: 20, padding: 18, width: currentSteps.length || hasSolutions ? '92%' : undefined }}>
                 <Text style={{ color: colors.teal, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginBottom: 8 }}>
                   {m.article ? `IA · SOURCE : ${String(m.article.title || 'BASE VALIDÉE').toUpperCase()}` : 'IA'}
                 </Text>
@@ -1318,7 +1408,7 @@ export function AiScreen({ nav }: { nav: Nav }) {
                 {conf != null || m.confidenceExplanation ? (
                   <View style={{ marginTop: 10, backgroundColor: colors.tealSoft, borderRadius: 14, padding: 12 }}>
                     {conf != null ? (
-                      <Text style={{ color: colors.navy, fontWeight: '800' }}>
+                      <Text style={{ color: colors.heading, fontWeight: '800' }}>
                         Confiance du diagnostic : {conf} %
                         {conf >= 70 ? ' (élevée)' : conf >= 40 ? ' (moyenne)' : ' (faible)'}
                       </Text>
@@ -1367,7 +1457,7 @@ export function AiScreen({ nav }: { nav: Nav }) {
 
                 {hasSolutions && (
                   <View style={{ marginTop: 14 }}>
-                    <Text style={{ fontWeight: '800', color: colors.navy, fontSize: 15, marginBottom: 8 }}>
+                    <Text style={{ fontWeight: '800', color: colors.heading, fontSize: 15, marginBottom: 8 }}>
                       Solutions proposées, par ordre de pertinence
                     </Text>
                     <View style={{ gap: 8 }}>
@@ -1380,17 +1470,17 @@ export function AiScreen({ nav }: { nav: Nav }) {
                             style={{
                               borderWidth: isCurrent ? 2 : 1,
                               borderColor: isCurrent ? colors.teal : colors.border,
-                              backgroundColor: isCurrent ? colors.tealSoft : '#fff',
+                              backgroundColor: isCurrent ? colors.tealSoft : colors.card,
                               borderRadius: 16, padding: 14,
                             }}>
                             <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
-                              <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: isCurrent ? colors.teal : colors.slateSoft, alignItems: 'center', justifyContent: 'center' }}>
+                              <View style={{ width: 28, height: 28, borderRadius: 14, backgroundColor: isCurrent ? colors.accentSolid : colors.slateSoft, alignItems: 'center', justifyContent: 'center' }}>
                                 <Text style={{ color: isCurrent ? '#fff' : colors.muted, fontWeight: '800', fontSize: 13 }}>{s.rank ?? si + 1}</Text>
                               </View>
-                              <Text style={{ flex: 1, fontWeight: '700', color: colors.navy, lineHeight: 20 }}>
+                              <Text style={{ flex: 1, fontWeight: '700', color: colors.heading, lineHeight: 20 }}>
                                 {s.title || s.source?.title || 'Solution validée'}
                               </Text>
-                              {isCurrent ? <Badge label="EN COURS" color="#fff" bg={colors.teal} /> : null}
+                              {isCurrent ? <Badge label="EN COURS" color="#fff" bg={colors.accentSolid} /> : null}
                             </View>
                             {prob != null ? (
                               <Text style={{ color: colors.text, marginTop: 8, lineHeight: 20 }}>
@@ -1411,6 +1501,11 @@ export function AiScreen({ nav }: { nav: Nav }) {
                               </Text>
                             ) : null}
                             {isCurrent && steps.length > 0 ? renderSteps(steps, i, `sol-${si}`) : null}
+                            {isCurrent ? (
+                              <KbFeedback articleId={s.articleId || s.source?.id} article={s} />
+                            ) : helpfulRateLabel(s) ? (
+                              <Text style={{ color: colors.green, fontSize: 12, fontWeight: '700', marginTop: 8 }}>{helpfulRateLabel(s)}</Text>
+                            ) : null}
                           </View>
                         );
                       })}
@@ -1464,7 +1559,7 @@ export function AiScreen({ nav }: { nav: Nav }) {
         </View>
 
         {sessionId && !ended && (
-          <View style={{ backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 20, padding: 18, marginTop: 16, maxWidth: '92%' }}>
+          <View style={{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder, borderRadius: 20, padding: 18, marginTop: 16, maxWidth: '92%' }}>
             <Text style={{ color: colors.teal, fontSize: 11, fontWeight: '800', letterSpacing: 0.6, marginBottom: 8 }}>IA</Text>
             <Text style={{ color: colors.text, lineHeight: 21, fontSize: 15 }}>
               {exhausted
@@ -1498,11 +1593,11 @@ export function AiScreen({ nav }: { nav: Nav }) {
             </View>
           ) : null}
           {voiceNote ? <Text style={[styles.muted, { fontSize: 12, marginBottom: 6 }]}>{voiceNote}</Text> : null}
-          <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center', backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF', borderRadius: 999, paddingLeft: 10, paddingRight: 6, paddingVertical: 6 }}>
+          <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center', backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder, borderRadius: 999, paddingLeft: 10, paddingRight: 6, paddingVertical: 6 }}>
             <Pressable onPress={pick} accessibilityLabel="Joindre une capture" style={{ padding: 8 }}><Icon name="plus" size={22} color={colors.muted} /></Pressable>
             <Pressable onPress={voice} accessibilityLabel="Dictée vocale" style={{ padding: 8 }}><Icon name="mic" size={20} color={colors.muted} /></Pressable>
             <TextInput value={input} onChangeText={setInput} placeholder="Décrivez votre problème…"
-              placeholderTextColor="#8A979E" multiline
+              placeholderTextColor={colors.placeholder} multiline
               style={{ flex: 1, paddingHorizontal: 6, paddingVertical: 10, fontSize: 15, color: colors.text, maxHeight: 110 }}
               onSubmitEditing={() => send()} />
             <Pressable onPress={() => send()} disabled={(!input.trim() && !image) || busy} accessibilityLabel="Envoyer"
@@ -1521,10 +1616,41 @@ const SLOT_HOURS = [9, 10, 11, 14, 15, 16];
 function nextDays(n: number) {
   const days: Date[] = [];
   const d = new Date(); d.setHours(0, 0, 0, 0);
+  days.push(new Date(d));
   while (days.length < n) { d.setDate(d.getDate() + 1); if (d.getDay() !== 0) days.push(new Date(d)); }
-  return [new Date(), ...days].slice(0, n);
+  return days;
 }
+const dayKey = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** Normalise la réponse disponibilités : [{startsAt,endsAt,available}],
+ *  {slots:[...]}, ["09:00"], [{time:"09:00"}]… -> dates de début libres. */
+function parseAvailability(data: any, day: Date): Date[] | null {
+  const raw: any[] | null = Array.isArray(data) ? data
+    : Array.isArray(data?.slots) ? data.slots
+    : Array.isArray(data?.availability) ? data.availability
+    : Array.isArray(data?.freeSlots) ? data.freeSlots
+    : null;
+  if (!raw) return null;
+  const out: Date[] = [];
+  raw.forEach((entry: any) => {
+    if (entry && typeof entry === 'object' && (entry.available === false || entry.isAvailable === false || entry.booked)) return;
+    const value = typeof entry === 'string' ? entry : entry?.startsAt || entry?.startAt || entry?.time || entry?.hour;
+    if (value == null) return;
+    const asTime = String(value).match(/^(\d{1,2})(?::(\d{2}))?$/);
+    if (asTime) {
+      const d = new Date(day); d.setHours(Number(asTime[1]), Number(asTime[2] || 0), 0, 0);
+      out.push(d);
+      return;
+    }
+    const d = new Date(value);
+    if (!isNaN(d.getTime())) out.push(d);
+  });
+  return out.sort((a, b) => a.getTime() - b.getTime());
+}
+
 export function AppointmentsScreen({ nav }: { nav: Nav }) {
+  const { lang, t: tr } = useT();
   const qc = useQueryClient();
   const user = useAuth((s) => s.user)!;
   const apptsQ = useQuery({ queryKey: ['appointments'], queryFn: () => api.appointments() });
@@ -1532,41 +1658,81 @@ export function AppointmentsScreen({ nav }: { nav: Nav }) {
   const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets(), enabled: user.role === 'STUDENT' });
   const [techId, setTechId] = useState<string | null>(null);
   const [ticketId, setTicketId] = useState<string | null>(null);
+  const [apptType, setApptType] = useState<string>('DIAGNOSTIC_PHYSIQUE');
+  const days = nextDays(14);
+  const [day, setDay] = useState<Date>(days[0]);
   const [slot, setSlot] = useState<Date | null>(null);
   const [confirm, setConfirm] = useState<any>(null);
+  const [confirmBook, setConfirmBook] = useState(false);
   const [rescheduleId, setRescheduleId] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
-  const refresh = () => invalidate(qc, ['appointments', 'notifications']);
+  const [conflict, setConflict] = useState('');
+  const refresh = () => {
+    invalidate(qc, ['appointments', 'notifications', 'notifications-unread-count']);
+    qc.invalidateQueries({ queryKey: ['availability'] });
+  };
+
+  // Disponibilités serveur pour le technicien + jour choisis.
+  const availQ = useQuery({
+    queryKey: ['availability', techId, dayKey(day)],
+    queryFn: () => api.appointmentAvailability(techId!, dayKey(day)),
+    enabled: !!techId,
+    retry: 0,
+  });
+  const serverSlots = availQ.data ? parseAvailability(availQ.data, day) : null;
+  const appts = asArray(apptsQ.data).sort((a: any, b: any) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
+  const upcoming = appts.filter((a: any) => !['ANNULE', 'CANCELLED'].includes(String(a.status || '').toUpperCase()) && new Date(a.startsAt).getTime() > Date.now() - 3600_000);
+  // Repli local honnête : heures fixes moins les RDV déjà connus ce jour-là.
+  const localSlots = SLOT_HOURS.map((h) => { const d = new Date(day); d.setHours(h, 0, 0, 0); return d; })
+    .filter((d) => !upcoming.some((a: any) =>
+      (a.technicianId === techId || a.technician?.id === techId)
+      && Math.abs(new Date(a.startsAt).getTime() - d.getTime()) < 3600_000
+      && a.id !== rescheduleId));
+  const slots = (serverSlots ?? localSlots).filter((d) => d.getTime() > Date.now());
+  const usingFallback = !!techId && !availQ.isLoading && serverSlots === null;
 
   const book = useMutation({
     mutationFn: async () => {
       const startsAt = slot!.toISOString();
       const endsAt = new Date(slot!.getTime() + 3600_000).toISOString();
       if (rescheduleId) {
-        try { return await api.updateAppointment(rescheduleId, { startsAt, endsAt, status: 'CONFIRME' }); }
-        catch {
-          const created = await api.createAppointment({ technicianId: techId, ticketId: ticketId || undefined, startsAt, endsAt });
-          await api.updateAppointment(rescheduleId, { status: 'ANNULE' }).catch(() => null);
-          return created;
-        }
+        return api.rescheduleAppointment(rescheduleId, { startsAt, endsAt, type: apptType });
       }
-      return api.createAppointment({ technicianId: techId, ticketId: ticketId || undefined, startsAt, endsAt });
+      return api.createAppointment({ technicianId: techId, ticketId: ticketId || undefined, startsAt, endsAt, type: apptType });
     },
-    onSuccess: () => { setNotice(rescheduleId ? 'Rendez-vous déplacé ✓' : 'Rendez-vous réservé ✓ Vous recevrez une notification de rappel.'); setSlot(null); setRescheduleId(null); refresh(); },
+    onSuccess: () => {
+      setNotice(rescheduleId ? 'Rendez-vous déplacé ✓' : 'Rendez-vous réservé ✓ Vous recevrez une notification de rappel.');
+      setSlot(null); setRescheduleId(null); setConfirmBook(false); setConflict('');
+      refresh();
+    },
+    onError: (e: any) => {
+      setConfirmBook(false);
+      if (e?.status === 409) {
+        setConflict('Ce créneau vient d’être pris par un autre étudiant (conflit de réservation). Choisissez un autre créneau ci-dessous : la liste a été rafraîchie.');
+        setSlot(null);
+        refresh();
+      }
+    },
   });
   const cancel = useMutation({
-    mutationFn: (id: string) => api.updateAppointment(id, { status: 'ANNULE' }),
+    mutationFn: (id: string) => api.cancelAppointment(id),
     onSuccess: () => { setConfirm(null); setNotice('Rendez-vous annulé.'); refresh(); },
   });
-  const appts = asArray(apptsQ.data).sort((a: any, b: any) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime());
-  const upcoming = appts.filter((a: any) => !['ANNULE', 'CANCELLED'].includes(String(a.status || '').toUpperCase()) && new Date(a.startsAt).getTime() > Date.now() - 3600_000);
-  const days = nextDays(6);
+  const techName = fullName(asArray(techsQ.data).find((x: any) => x.id === techId));
+  const locale = lang === 'ar' ? 'ar-MA' : lang === 'en' ? 'en-GB' : 'fr-FR';
 
   return (
-    <Screen title="Rendez-vous" subtitle="Rencontrez un technicien (gratuit). Choisissez un technicien puis un créneau libre." nav={nav}>
+    <Screen title={tr('appointments')} subtitle="Rencontrez un technicien (gratuit). Choisissez un technicien, un jour, puis un créneau libre." nav={nav}>
       {notice ? <SuccessBox text={notice} /> : null}
-      {book.isError ? <ErrorBox error={book.error} /> : null}
-      <SectionTitle>Mes rendez-vous à venir</SectionTitle>
+      {conflict ? (
+        <View style={[styles.errorBox, { backgroundColor: colors.orangeSoft, borderColor: colors.amberBorder }]}>
+          <Icon name="alert-circle" size={20} color={colors.orange} />
+          <Text style={{ flex: 1, color: colors.amberText }}>{conflict}</Text>
+        </View>
+      ) : null}
+      {book.isError && (book.error as any)?.status !== 409 ? <ErrorBox error={book.error} /> : null}
+      {cancel.isError ? <ErrorBox error={cancel.error} /> : null}
+      <SectionTitle>{tr('upcomingAppts')}</SectionTitle>
       {apptsQ.isLoading ? <Loading /> : apptsQ.isError ? <ErrorBox error={apptsQ.error} retry={() => apptsQ.refetch()} />
         : upcoming.length === 0 ? <Empty icon="calendar" title="Aucun rendez-vous" text="Réservez un créneau ci-dessous si vous préférez voir un technicien en personne." />
         : upcoming.map((a: any) => (
@@ -1578,24 +1744,41 @@ export function AppointmentsScreen({ nav }: { nav: Nav }) {
                 <Text style={styles.muted}>
                   {a.technician ? `Technicien : ${fullName(a.technician)}` : ''}{a.student && user.role !== 'STUDENT' ? ` · Étudiant : ${fullName(a.student)}` : ''}{a.ticket?.code ? ` · Ticket ${a.ticket.code}` : ''}
                 </Text>
+                {apptTypeLabel(a.type) ? (
+                  <View style={{ marginTop: 6, alignSelf: 'flex-start' }}>
+                    <Badge label={apptTypeLabel(a.type)!} color={colors.accent} bg={colors.accentSoft} />
+                  </View>
+                ) : null}
               </View>
               <Badge label={String(a.status || 'Confirmé')} color={colors.green} bg={colors.greenSoft} />
             </View>
             <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
-              <Btn label="Déplacer" variant="ghost" icon="refresh" style={{ flex: 1 }} onPress={() => { setRescheduleId(a.id); setTechId(a.technicianId || a.technician?.id || techId); setNotice('Choisissez un nouveau créneau ci-dessous, puis confirmez.'); }} />
-              <Btn label="Annuler" variant="ghost" icon="x" style={{ flex: 1 }} onPress={() => setConfirm(a)} />
+              <Btn label={tr('reschedule')} variant="ghost" icon="refresh" style={{ flex: 1 }} onPress={() => {
+                setRescheduleId(a.id);
+                setTechId(a.technicianId || a.technician?.id || techId);
+                if (a.type) setApptType(String(a.type).toUpperCase());
+                setSlot(null); setConflict('');
+                setNotice('Choisissez un nouveau créneau ci-dessous, puis confirmez le déplacement.');
+              }} />
+              <Btn label={tr('cancel')} variant="ghost" icon="x" style={{ flex: 1 }} onPress={() => setConfirm(a)} />
             </View>
           </Card>
         ))}
 
-      <SectionTitle>{rescheduleId ? 'Nouveau créneau' : 'Réserver un créneau'}</SectionTitle>
+      <SectionTitle>{rescheduleId ? 'Nouveau créneau' : tr('bookSlot')}</SectionTitle>
       <Card>
-        <Text style={styles.label}>Technicien</Text>
+        <Text style={styles.label}>{tr('apptType')}</Text>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+          {APPT_TYPES.map((x) => (
+            <Chip key={x.key} icon={x.icon} label={tr(x.labelKey)} active={apptType === x.key} onPress={() => setApptType(x.key)} />
+          ))}
+        </View>
+        <Text style={styles.label}>{tr('technician')}</Text>
         {techsQ.isLoading ? <Loading /> : techsQ.isError ? <ErrorBox error={techsQ.error} retry={() => techsQ.refetch()} /> : (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
             {asArray(techsQ.data).map((t: any) => (
               <Chip key={t.id} label={`${fullName(t)}${t.isAvailable === false ? ' · indisponible' : ''}${t.openTickets != null ? ` · ${t.openTickets} tickets` : ''}`}
-                active={techId === t.id} onPress={() => setTechId(t.id)} />
+                active={techId === t.id} onPress={() => { setTechId(t.id); setSlot(null); setConflict(''); }} />
             ))}
           </View>
         )}
@@ -1610,30 +1793,68 @@ export function AppointmentsScreen({ nav }: { nav: Nav }) {
             </View>
           </>
         )}
-        <Text style={styles.label}>Créneaux disponibles (1 h)</Text>
-        {days.map((day) => (
-          <View key={day.toDateString()} style={{ marginBottom: 12 }}>
-            <Text style={[styles.muted, { fontWeight: '700', marginBottom: 6 }]}>
-              {day.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}
-            </Text>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {SLOT_HOURS.map((h) => {
-                const d = new Date(day); d.setHours(h, 0, 0, 0);
-                const past = d.getTime() <= Date.now();
-                return (
-                  <Pressable key={h} disabled={past} onPress={() => setSlot(d)}
-                    style={{ paddingHorizontal: 14, paddingVertical: 9, borderRadius: 999, borderWidth: 1, borderColor: colors.border, backgroundColor: slot?.getTime() === d.getTime() ? colors.primary : '#fff', opacity: past ? 0.35 : 1 }}>
-                    <Text style={{ color: slot?.getTime() === d.getTime() ? '#fff' : colors.primary, fontWeight: '600' }}>{String(h).padStart(2, '0')}:00</Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+        <Text style={styles.label}>{tr('chooseDay')}</Text>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 14 }}>
+          {days.map((d) => {
+            const active = dayKey(d) === dayKey(day);
+            return (
+              <Pressable key={dayKey(d)} onPress={() => { setDay(d); setSlot(null); setConflict(''); }}
+                accessibilityLabel={d.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })}
+                style={({ pressed }) => [{
+                  width: 56, minHeight: 64, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center', gap: 2,
+                  borderColor: active ? colors.primary : colors.border,
+                  backgroundColor: active ? colors.primary : colors.card,
+                }, pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] }]}>
+                <Text style={{ color: active ? '#fff' : colors.muted, fontSize: 11, fontWeight: '700', textTransform: 'capitalize' }}>
+                  {d.toLocaleDateString(locale, { weekday: 'short' }).replace('.', '')}
+                </Text>
+                <Text style={{ color: active ? '#fff' : colors.heading, fontSize: 18, fontWeight: '800' }}>{d.getDate()}</Text>
+                <Text style={{ color: active ? '#fff' : colors.muted, fontSize: 11, textTransform: 'capitalize' }}>
+                  {d.toLocaleDateString(locale, { month: 'short' }).replace('.', '')}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </ScrollView>
+        <Text style={styles.label}>{tr('availableSlots')}</Text>
+        {!techId ? (
+          <Text style={[styles.muted, { marginBottom: 12 }]}>Choisissez d’abord un technicien pour voir ses créneaux libres.</Text>
+        ) : availQ.isLoading ? (
+          <Text style={[styles.muted, { marginBottom: 12 }]}>Chargement des disponibilités…</Text>
+        ) : slots.length === 0 ? (
+          <Text style={[styles.muted, { marginBottom: 12 }]}>Aucun créneau libre ce jour-là pour ce technicien. Essayez un autre jour.</Text>
+        ) : (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+            {slots.map((d) => {
+              const active = slot?.getTime() === d.getTime();
+              return (
+                <Pressable key={d.toISOString()} onPress={() => setSlot(d)}
+                  style={({ pressed }) => [{
+                    paddingHorizontal: 16, minHeight: 44, justifyContent: 'center', borderRadius: 999, borderWidth: 1,
+                    borderColor: active ? colors.primary : colors.border,
+                    backgroundColor: active ? colors.primary : colors.card,
+                  }, pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] }]}>
+                  <Text style={{ color: active ? '#fff' : colors.heading, fontWeight: '600' }}>
+                    {String(d.getHours()).padStart(2, '0')}:{String(d.getMinutes()).padStart(2, '0')}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
-        ))}
-        <Btn label={rescheduleId ? 'Confirmer le déplacement' : 'Réserver ce créneau'} icon="calendar" loading={book.isPending}
-          disabled={!techId || !slot} onPress={() => book.mutate()} />
+        )}
+        {usingFallback ? (
+          <Text style={[styles.muted, { fontSize: 12, marginBottom: 8 }]}>
+            Disponibilités serveur indisponibles : créneaux indicatifs affichés, la réservation reste confirmée par le serveur.
+          </Text>
+        ) : null}
+        <Btn label={rescheduleId ? tr('confirmMove') : tr('bookThisSlot')} icon="calendar" loading={book.isPending}
+          disabled={!techId || !slot} onPress={() => setConfirmBook(true)} />
         <Text style={[styles.muted, { fontSize: 12, marginTop: 8 }]}>Si le créneau vient d’être pris, un message vous l’indiquera et vous pourrez en choisir un autre.</Text>
       </Card>
+      <Confirm visible={confirmBook} title={rescheduleId ? 'Déplacer ce rendez-vous ?' : 'Confirmer ce rendez-vous ?'}
+        text={slot ? `${apptTypeLabel(apptType)} avec ${techName}, le ${slot.toLocaleDateString(locale, { weekday: 'long', day: 'numeric', month: 'long' })} à ${String(slot.getHours()).padStart(2, '0')}:${String(slot.getMinutes()).padStart(2, '0')} (1 h, gratuit).` : ''}
+        confirmLabel={rescheduleId ? 'Oui, déplacer' : 'Oui, réserver'} loading={book.isPending}
+        onCancel={() => setConfirmBook(false)} onConfirm={() => book.mutate()} />
       <Confirm visible={!!confirm} title="Annuler ce rendez-vous ?" text={confirm ? `Rendez-vous du ${fmtDate(confirm.startsAt)}. Le technicien sera prévenu.` : ''}
         confirmLabel="Oui, annuler" danger loading={cancel.isPending} onCancel={() => setConfirm(null)} onConfirm={() => cancel.mutate(confirm.id)} />
     </Screen>
@@ -1649,6 +1870,7 @@ const FAQ = [
   { q: 'L’assistance à distance est-elle obligatoire ?', a: 'Non, elle est optionnelle et n’a lieu qu’avec votre accord explicite.' },
 ];
 export function HelpScreen({ nav, params }: { nav: Nav; params?: any }) {
+  const { t: tr } = useT();
   const [q, setQ] = useState(params?.q || '');
   const [cat, setCat] = useState('Tous');
   const kbQ = useQuery({ queryKey: ['knowledge'], queryFn: () => api.knowledge() });
@@ -1658,10 +1880,11 @@ export function HelpScreen({ nav, params }: { nav: Nav; params?: any }) {
     return catOk && (!q || hay.includes(q.toLowerCase()));
   });
   return (
-    <Screen title="Centre d’aide" subtitle="Guides pas à pas, validés par les techniciens." nav={nav}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, marginBottom: 12 }}>
+    <Screen title={tr('helpCenter')} subtitle="Guides pas à pas, validés par les techniciens." nav={nav}>
+      <GlobalSearch nav={nav} />
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 10, paddingHorizontal: 12, marginBottom: 12 }}>
         <Icon name="search" size={18} color={colors.muted} />
-        <TextInput value={q} onChangeText={setQ} placeholder="Rechercher un problème…" placeholderTextColor="#8A979E"
+        <TextInput value={q} onChangeText={setQ} placeholder="Rechercher un problème…" placeholderTextColor={colors.placeholder}
           style={{ flex: 1, paddingVertical: 12, fontSize: 15, color: colors.text }} />
         {q ? <Pressable onPress={() => setQ('')}><Icon name="x" size={18} color={colors.muted} /></Pressable> : null}
       </View>
@@ -1683,7 +1906,8 @@ export function HelpScreen({ nav, params }: { nav: Nav; params?: any }) {
                   {a.isValidated || a.validated || a.status === 'VALIDATED'
                     ? <Badge label="✓ Validé par un technicien" color={colors.green} bg={colors.greenSoft} />
                     : <Badge label="En cours de validation" color={colors.orange} bg={colors.orangeSoft} />}
-                  {a.category?.name ? <Badge label={a.category.name} color={colors.primary} bg={colors.accentSoft} /> : null}
+                  {a.category?.name ? <Badge label={a.category.name} color={colors.heading} bg={colors.accentSoft} /> : null}
+                  {helpfulRateLabel(a) ? <Badge label={helpfulRateLabel(a)!} color={colors.green} bg={colors.greenSoft} /> : null}
                 </View>
               </View>
               <Icon name="chevron-right" size={20} color={colors.muted} />
@@ -1712,7 +1936,7 @@ export function ArticleScreen({ nav, params }: { nav: Nav; params: any }) {
         {a.isValidated || a.validated || a.status === 'VALIDATED'
           ? <Badge label="✓ Solution validée par un technicien" color={colors.green} bg={colors.greenSoft} />
           : <Badge label="Article en cours de validation" color={colors.orange} bg={colors.orangeSoft} />}
-        {a.category?.name ? <Badge label={a.category.name} color={colors.primary} bg={colors.accentSoft} /> : null}
+        {a.category?.name ? <Badge label={a.category.name} color={colors.heading} bg={colors.accentSoft} /> : null}
       </View>
       <View style={{ height: 16 }} />
       <Card>
@@ -1724,6 +1948,7 @@ export function ArticleScreen({ nav, params }: { nav: Nav; params: any }) {
             <Text style={{ flex: 1, color: colors.text, lineHeight: 22 }}>{l.replace(/^\d+[.)]\s*/, '')}</Text>
           </View>
         ))}
+        <KbFeedback articleId={a.id} article={a} />
       </Card>
       <View style={{ gap: 10, marginTop: 16 }}>
         <Btn label="Ça n’a pas marché : assistant IA" icon="sparkles" onPress={() => nav.setTab('ai')} />
@@ -2073,7 +2298,7 @@ function HealthSection({ device }: { device: any }) {
         return (
           <View key={card.key} style={{
             flexGrow: 1, flexBasis: '46%', minWidth: 140,
-            backgroundColor: '#fff', borderWidth: 1, borderColor: '#ECE9DF',
+            backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder,
             borderRadius: 16, padding: 14,
           }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
@@ -2101,7 +2326,7 @@ function HealthSection({ device }: { device: any }) {
     <View style={{ marginTop: 14, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 14 }}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
         <Icon name="heart-pulse" size={20} color={colors.teal} />
-        <Text style={{ flex: 1, fontWeight: '800', color: colors.navy }}>Santé du PC</Text>
+        <Text style={{ flex: 1, fontWeight: '800', color: colors.heading }}>Santé du PC</Text>
         {latest && latest.score != null ? (
           <Badge label={`${latest.score}/100`} color="#fff" bg={scoreColor(latest.score)} />
         ) : null}
@@ -2207,9 +2432,9 @@ export function MyPcScreen({ nav }: { nav: Nav }) {
   const tickets = asArray(ticketsQ.data);
   return (
     <Screen title="Mon PC" subtitle="Optionnel : ces infos aident le technicien à préparer la réparation." nav={nav}>
-      <View style={[styles.freeBanner, { backgroundColor: colors.accentSoft, borderColor: '#C4DEE0' }]}>
+      <View style={[styles.freeBanner, { backgroundColor: colors.accentSoft, borderColor: colors.freeBannerBorder }]}>
         <Icon name="lock" size={20} color={colors.accent} />
-        <Text style={{ flex: 1, color: colors.primary, fontSize: 13 }}>
+        <Text style={{ flex: 1, color: colors.heading, fontSize: 13 }}>
           Confidentialité : on ne vous demandera <Text style={{ fontWeight: '800' }}>jamais</Text> vos fichiers personnels ni vos mots de passe. Seules les caractéristiques du PC sont utiles.
         </Text>
       </View>
@@ -2228,7 +2453,7 @@ export function MyPcScreen({ nav }: { nav: Nav }) {
                   <Text style={styles.muted}>{[d.os, d.cpu, d.ram || d.ramGb, d.storage || d.storageGb].filter(Boolean).join(' · ') || 'Caractéristiques non précisées'}</Text>
                 </View>
                 <Pressable onPress={() => { setEditing(d.id); setForm({ brand: d.brand || '', model: d.model || '', os: d.os || '', cpu: d.cpu || '', ram: String(d.ram || ''), storage: String(d.storage || '') }); }} style={{ padding: 8 }}>
-                  <Icon name="pencil" size={18} color={colors.primary} />
+                  <Icon name="pencil" size={18} color={colors.heading} />
                 </Pressable>
                 <Pressable onPress={() => setConfirm(d)} style={{ padding: 8 }}><Icon name="trash" size={18} color={colors.red} /></Pressable>
               </View>
@@ -2294,7 +2519,7 @@ export function StudentIncidentsScreen({ nav }: { nav: Nav }) {
           <Card key={g.id} style={{ marginBottom: 14, borderRadius: 20, padding: 20 }}>
             <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
               <Icon name="users-round" size={24} color={colors.orange} />
-              <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.navy, lineHeight: 22 }}>{g.title}</Text>
+              <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.heading, lineHeight: 22 }}>{g.title}</Text>
               <Badge label={g.status === 'VALIDATED' ? 'Confirmé' : 'En vérification'} color={colors.orange} bg={colors.orangeSoft} />
             </View>
             <Text style={[styles.muted, { marginTop: 10 }]}>
@@ -2326,42 +2551,148 @@ export function StudentIncidentsScreen({ nav }: { nav: Nav }) {
 
 /* ---------------- NOTIFICATIONS ---------------- */
 export function NotificationsScreen({ nav }: { nav: Nav }) {
+  const { t: tr } = useT();
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ['notifications'], queryFn: () => api.notifications() });
-  const readAll = useMutation({ mutationFn: () => api.readAllNotifications(), onSuccess: () => qc.invalidateQueries({ queryKey: ['notifications'] }) });
-  const list = asArray(q.data);
+  const [filter, setFilter] = useState<'all' | 'unread' | 'high'>('all');
+  const q = useQuery({
+    queryKey: ['notifications', filter === 'unread' ? 'unread' : 'all'],
+    queryFn: async () => {
+      if (filter === 'unread') {
+        try { return await api.notifications(true); }
+        catch { return api.notifications(); } // ancien backend : filtrage local
+      }
+      return api.notifications();
+    },
+  });
+  const { data: unreadCount = 0 } = useUnreadCount();
+  const invalidateNotifs = () => {
+    qc.invalidateQueries({ queryKey: ['notifications'] });
+    qc.invalidateQueries({ queryKey: ['notifications-unread-count'] });
+  };
+  const readAll = useMutation({ mutationFn: () => api.readAllNotifications(), onSuccess: invalidateNotifs });
+  const readOne = useMutation({
+    mutationFn: (id: string) => api.markNotificationRead(id),
+    onSuccess: invalidateNotifs,
+  });
+  const isUnread = (n: any) => !n.readAt && !n.isRead;
+  const all = asArray(q.data)
+    .slice()
+    .sort((a: any, b: any) =>
+      Number(isUnread(b)) - Number(isUnread(a))
+      || notifPriorityMeta(a).rank - notifPriorityMeta(b).rank
+      || new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
+  const list = filter === 'unread' ? all.filter(isUnread)
+    : filter === 'high' ? all.filter((n: any) => notifPriorityMeta(n).key === 'HIGH')
+    : all;
+  const unreadList = list.filter(isUnread);
+  const historyList = list.filter((n: any) => !isUnread(n));
+
+  const renderItem = (n: any) => {
+    const unread = isUnread(n);
+    const prio = notifPriorityMeta(n);
+    const ticketId = n.relatedTicketId || n.ticketId || n.ticket?.id;
+    return (
+      <Card key={n.id} style={{
+        marginBottom: 10,
+        borderLeftWidth: unread ? 4 : 1,
+        borderLeftColor: unread ? (prio.key === 'HIGH' ? colors.red : colors.accent) : colors.cardBorder,
+        backgroundColor: unread ? colors.card : colors.bg,
+        opacity: unread ? 1 : 0.85,
+      }}
+        onPress={() => {
+          if (unread && n.id) readOne.mutate(n.id);
+          if (ticketId) nav.go('ticket', { id: ticketId });
+          else if (n.relatedIncidentGroupId) nav.go('incidents');
+        }}>
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <View style={{
+            width: 40, height: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center',
+            backgroundColor: prio.bg,
+          }}>
+            <Icon name="bell" size={19} color={prio.color} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
+              <Text style={{ flex: 1, fontWeight: unread ? '800' : '600', color: colors.text, lineHeight: 20 }}>
+                {n.title || n.type || 'Notification'}
+              </Text>
+              <Badge label={prio.label} color={prio.color} bg={prio.bg} />
+            </View>
+            {n.body || n.message ? <Text style={[styles.muted, { marginTop: 2 }]}>{n.body || n.message}</Text> : null}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 6 }}>
+              <Text style={[styles.muted, { fontSize: 12 }]}>{timeAgo(n.createdAt)} · {fmtDate(n.createdAt)}</Text>
+              {unread ? (
+                <Pressable
+                  onPress={() => n.id && readOne.mutate(n.id)}
+                  hitSlop={8}
+                  style={({ pressed }) => [{ paddingVertical: 4 }, pressed && { opacity: 0.6 }]}
+                  accessibilityLabel={tr('markRead')}
+                >
+                  <Text style={{ color: colors.accent, fontWeight: '700', fontSize: 12 }}>{tr('markRead')}</Text>
+                </Pressable>
+              ) : null}
+            </View>
+          </View>
+          {unread ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: prio.key === 'HIGH' ? colors.red : colors.accent, marginTop: 6 }} /> : null}
+        </View>
+      </Card>
+    );
+  };
+
   return (
-    <Screen title="Notifications" nav={nav}
-      right={list.some((n: any) => !n.readAt && !n.isRead) ? (
-        <Pressable onPress={() => readAll.mutate()}><Text style={{ color: colors.accent, fontWeight: '700' }}>Tout marquer lu</Text></Pressable>
+    <Screen title={`${tr('notifications')}${unreadCount > 0 ? ` (${unreadCount})` : ''}`} nav={nav}
+      right={unreadCount > 0 ? (
+        <Pressable onPress={() => readAll.mutate()} hitSlop={8}
+          style={({ pressed }) => [{ paddingVertical: 6 }, pressed && { opacity: 0.6 }]}>
+          <Text style={{ color: colors.accent, fontWeight: '700' }}>{tr('markAllRead')}</Text>
+        </Pressable>
       ) : undefined}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingBottom: 14 }}>
+        <Chip label={tr('all')} active={filter === 'all'} onPress={() => setFilter('all')} />
+        <Chip label={`${tr('unread')}${unreadCount > 0 ? ` (${unreadCount})` : ''}`} active={filter === 'unread'} onPress={() => setFilter('unread')} />
+        <Chip label={tr('prioHigh')} active={filter === 'high'} onPress={() => setFilter('high')} />
+      </ScrollView>
       {readAll.isError ? <ErrorBox error={readAll.error} /> : null}
+      {readOne.isError ? <ErrorBox error={readOne.error} /> : null}
       {q.isLoading ? <Loading /> : q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} />
-        : list.length === 0 ? <Empty icon="bell" title="Aucune notification" text="Les réponses des techniciens, devis et rappels de rendez-vous apparaîtront ici." />
-        : list.map((n: any) => {
-          const unread = !n.readAt && !n.isRead;
-          return (
-            <Card key={n.id} style={{ marginBottom: 10, borderLeftWidth: unread ? 4 : 1, borderLeftColor: unread ? colors.accent : colors.border }}
-              onPress={n.relatedTicketId || n.ticketId ? () => nav.go('ticket', { id: n.relatedTicketId || n.ticketId }) : n.relatedIncidentGroupId ? () => nav.go('incidents') : undefined}>
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <Icon name="bell" size={20} color={unread ? colors.accent : colors.muted} />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontWeight: unread ? '800' : '600', color: colors.text }}>{n.title || n.type || 'Notification'}</Text>
-                  {n.body || n.message ? <Text style={styles.muted}>{n.body || n.message}</Text> : null}
-                  <Text style={[styles.muted, { fontSize: 12, marginTop: 4 }]}>{fmtDate(n.createdAt)}</Text>
-                </View>
-                {unread ? <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: colors.accent, marginTop: 6 }} /> : null}
-              </View>
-            </Card>
-          );
-        })}
+        : list.length === 0 ? (
+          <Empty icon="bell" title={filter === 'unread' ? 'Tout est lu ✓' : tr('noNotif')}
+            text="Les réponses des techniciens, devis et rappels de rendez-vous apparaîtront ici, les plus importants d’abord." />
+        ) : (
+          <>
+            {unreadList.length > 0 && filter === 'all' ? <SectionTitle>{tr('unread')} ({unreadList.length})</SectionTitle> : null}
+            {unreadList.map(renderItem)}
+            {historyList.length > 0 && filter === 'all' ? <SectionTitle>{tr('history')}</SectionTitle> : null}
+            {historyList.map(renderItem)}
+          </>
+        )}
     </Screen>
   );
 }
 
 /* ---------------- PROFIL ---------------- */
 export function ProfileScreen({ nav }: { nav: Nav }) {
+  const { t: tr } = useT();
   const user = useAuth((s) => s.user)!;
+  const themeMode = useAuth((s) => s.themeMode);
+  const setThemeMode = useAuth((s) => s.setThemeMode);
+  const { data: unreadCount = 0 } = useUnreadCount();
+  // 2FA
+  const [twoFa, setTwoFa] = useState<{ secret?: string; otpauth?: string } | null>(null);
+  const [code2fa, setCode2fa] = useState('');
+  const [twoFaNotice, setTwoFaNotice] = useState('');
+  const setup2fa = useMutation({
+    mutationFn: () => api.twoFactorSetup(),
+    onSuccess: (d: any) => setTwoFa({ secret: d?.secret, otpauth: d?.otpauth || d?.otpauthUrl || d?.url }),
+  });
+  const enable2fa = useMutation({
+    mutationFn: () => api.twoFactorEnable(code2fa.trim()),
+    onSuccess: () => { setTwoFa(null); setCode2fa(''); setTwoFaNotice('Double authentification activée ✓'); },
+  });
+  const disable2fa = useMutation({
+    mutationFn: () => api.twoFactorDisable(code2fa.trim()),
+    onSuccess: () => { setCode2fa(''); setTwoFaNotice('Double authentification désactivée.'); },
+  });
   const setUser = useAuth((s) => s.setUser);
   const logout = useAuth((s) => s.logout);
   const prefs = useAuth((s) => s.notifPrefs);
@@ -2377,24 +2708,24 @@ export function ProfileScreen({ nav }: { nav: Nav }) {
   });
   const roleLabel = user.role === 'STUDENT' ? 'Étudiant EMSI' : user.role === 'TECHNICIAN' ? 'Technicien' : 'Administrateur';
   return (
-    <Screen title="Profil">
+    <Screen title={tr('profile')}>
       {notice ? <SuccessBox text={notice} /> : null}
       {save.isError ? <ErrorBox error={save.error} /> : null}
       <Card>
         <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center', marginBottom: 16 }}>
           <Avatar user={user} size={56} />
           <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 18, fontWeight: '800', color: colors.navy }}>{fullName(user)}</Text>
+            <Text style={{ fontSize: 18, fontWeight: '800', color: colors.heading }}>{fullName(user)}</Text>
             <Text style={styles.muted}>{user.email}</Text>
             <View style={{ marginTop: 6 }}><Badge label={roleLabel} color={colors.accent} bg={colors.accentSoft} /></View>
           </View>
         </View>
         {user.studentProfile?.filiere ? <Text style={styles.muted}>Filière : {user.studentProfile.filiere}{user.studentProfile.yearLevel ? ` · Année ${user.studentProfile.yearLevel}` : ''}</Text> : null}
         <View style={{ height: 12 }} />
-        <Field label="Prénom" value={form.firstName} onChangeText={(v: string) => setForm({ ...form, firstName: v })} />
-        <Field label="Nom" value={form.lastName} onChangeText={(v: string) => setForm({ ...form, lastName: v })} />
+        <Field label={tr('firstName')} value={form.firstName} onChangeText={(v: string) => setForm({ ...form, firstName: v })} />
+        <Field label={tr('lastName')} value={form.lastName} onChangeText={(v: string) => setForm({ ...form, lastName: v })} />
         <Field label="Téléphone (optionnel)" value={form.phone} onChangeText={(v: string) => setForm({ ...form, phone: v })} keyboardType="phone-pad" placeholder="+212…" />
-        <Btn label="Enregistrer" loading={save.isPending} onPress={() => save.mutate()} />
+        <Btn label={tr('save')} loading={save.isPending} onPress={() => save.mutate()} />
       </Card>
 
       {user.role === 'STUDENT' && (
@@ -2402,15 +2733,21 @@ export function ProfileScreen({ nav }: { nav: Nav }) {
           <SectionTitle>Accès rapide</SectionTitle>
           <Card>
             {[
-              { icon: 'laptop', label: 'Mon PC', go: () => nav.go('mypc') },
-              { icon: 'calendar', label: 'Mes rendez-vous', go: () => nav.go('appointments') },
-              { icon: 'book', label: "Centre d'aide", go: () => nav.go('help') },
-              { icon: 'users-round', label: 'Problèmes collectifs', go: () => nav.go('incidents') },
-              { icon: 'bell', label: 'Notifications', go: () => nav.go('notifications') },
+              { icon: 'laptop', label: tr('myPc'), go: () => nav.go('mypc'), badge: 0 },
+              { icon: 'calendar', label: tr('appointments'), go: () => nav.go('appointments'), badge: 0 },
+              { icon: 'book', label: tr('helpCenter'), go: () => nav.go('help'), badge: 0 },
+              { icon: 'users-round', label: 'Problèmes collectifs', go: () => nav.go('incidents'), badge: 0 },
+              { icon: 'bell', label: tr('notifications'), go: () => nav.go('notifications'), badge: unreadCount },
             ].map((r, i, arr) => (
-              <Pressable key={r.label} onPress={r.go} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, borderBottomWidth: i < arr.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
+              <Pressable key={r.label} onPress={r.go}
+                style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, minHeight: 48, borderBottomWidth: i < arr.length - 1 ? 1 : 0, borderBottomColor: colors.border }, pressed && { opacity: 0.7 }]}>
                 <Icon name={r.icon} size={20} color={colors.accent} />
                 <Text style={{ flex: 1, color: colors.text, fontWeight: '600' }}>{r.label}</Text>
+                {r.badge > 0 ? (
+                  <View style={{ minWidth: 22, height: 22, borderRadius: 11, backgroundColor: colors.redSolid, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 6 }}>
+                    <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>{r.badge > 99 ? '99+' : r.badge}</Text>
+                  </View>
+                ) : null}
                 <Icon name="chevron-right" size={18} color={colors.muted} />
               </Pressable>
             ))}
@@ -2418,21 +2755,74 @@ export function ProfileScreen({ nav }: { nav: Nav }) {
         </>
       )}
 
-      <SectionTitle>Notifications</SectionTitle>
+      <SectionTitle>{tr('notifications')}</SectionTitle>
       <Card>
         <ToggleRow label="Réponses sur mes tickets" value={prefs.tickets} onChange={(v: boolean) => setPref('tickets', v)} />
         <ToggleRow label="Rappels de rendez-vous" value={prefs.appointments} onChange={(v: boolean) => setPref('appointments', v)} />
         <ToggleRow label="Devis de pièces" hint="Important : aucun remplacement sans votre accord" value={prefs.quotes} onChange={(v: boolean) => setPref('quotes', v)} />
       </Card>
 
-      <SectionTitle>Langue</SectionTitle>
+      <SectionTitle>{tr('appearance')}</SectionTitle>
+      <Card>
+        <ToggleRow label={tr('darkMode')} hint={tr('darkModeHint')}
+          value={themeMode === 'dark'} onChange={(v: boolean) => setThemeMode(v ? 'dark' : 'light')} />
+      </Card>
+
+      <SectionTitle>{tr('language')}</SectionTitle>
       <Card>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           <Chip label="Français" active={language === 'fr'} onPress={() => setLanguage('fr')} />
-          <Chip label="العربية · bientôt" active={language === 'ar'} onPress={() => setLanguage('ar')} />
-          <Chip label="English · bientôt" active={language === 'en'} onPress={() => setLanguage('en')} />
+          <Chip label="العربية" active={language === 'ar'} onPress={() => setLanguage('ar')} />
+          <Chip label="English" active={language === 'en'} onPress={() => setLanguage('en')} />
         </View>
-        {language !== 'fr' ? <Text style={[styles.muted, { marginTop: 10 }]}>Préférence enregistrée : l’interface reste en français pour le moment, la traduction arrive bientôt.</Text> : null}
+        <Text style={[styles.muted, { marginTop: 10, fontSize: 12 }]}>
+          {language === 'ar'
+            ? 'تُترجم النصوص الرئيسية فوراً مع محاذاة لليمين. الاتجاه الكامل من اليمين لليسار في التطبيق الأصلي يتطلب إعادة التشغيل.'
+            : language === 'en'
+              ? 'Core interface texts switch immediately. Long content (guides, diagnosis) stays in the server language.'
+              : 'Les textes principaux de l’interface changent immédiatement. Les contenus longs (guides, diagnostic) restent dans la langue du serveur.'}
+        </Text>
+      </Card>
+
+      <SectionTitle>{tr('security')}</SectionTitle>
+      <Card>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+          <Icon name="shield-check" size={22} color={colors.teal} />
+          <Text style={{ flex: 1, fontWeight: '800', color: colors.heading }}>{tr('twoFactor')}</Text>
+          {user.twoFactorEnabled ? <Badge label="ACTIVÉE" color={colors.green} bg={colors.greenSoft} /> : null}
+        </View>
+        <Text style={[styles.muted, { marginBottom: 12 }]}>
+          Un code à 6 chiffres de votre application d’authentification, en plus du mot de passe, à chaque connexion.
+        </Text>
+        {twoFaNotice ? <SuccessBox text={twoFaNotice} /> : null}
+        {setup2fa.isError ? <ErrorBox error={setup2fa.error} /> : null}
+        {enable2fa.isError ? <ErrorBox error={enable2fa.error} /> : null}
+        {disable2fa.isError ? <ErrorBox error={disable2fa.error} /> : null}
+        {twoFa ? (
+          <>
+            <Text style={styles.label}>1. Ajoutez ce secret dans votre application d’authentification</Text>
+            {twoFa.secret ? (
+              <Text selectable style={{ color: colors.text, fontWeight: '700', letterSpacing: 1, marginBottom: 8 }}>{twoFa.secret}</Text>
+            ) : null}
+            {twoFa.otpauth ? (
+              <Text selectable style={[styles.muted, { fontSize: 12, marginBottom: 12 }]}>{twoFa.otpauth}</Text>
+            ) : null}
+            <Field label="2. Entrez le code affiché pour activer" value={code2fa} onChangeText={setCode2fa}
+              placeholder="123456" keyboardType="number-pad" maxLength={8} />
+            <Btn label="Activer la double authentification" icon="shield-check" loading={enable2fa.isPending}
+              disabled={code2fa.trim().length < 6} onPress={() => enable2fa.mutate()} />
+          </>
+        ) : (
+          <>
+            <Btn label="Configurer la double authentification" variant="ghost" icon="shield-check"
+              loading={setup2fa.isPending} onPress={() => setup2fa.mutate()} />
+            <View style={{ height: 14 }} />
+            <Field label="Désactiver : entrez un code valide" value={code2fa} onChangeText={setCode2fa}
+              placeholder="123456" keyboardType="number-pad" maxLength={8} />
+            <Btn label="Désactiver" variant="danger" loading={disable2fa.isPending}
+              disabled={code2fa.trim().length < 6} onPress={() => disable2fa.mutate()} />
+          </>
+        )}
       </Card>
 
       <SectionTitle>Confidentialité</SectionTitle>
@@ -2444,7 +2834,7 @@ export function ProfileScreen({ nav }: { nav: Nav }) {
         </Text>
       </Card>
       <View style={{ marginTop: 20 }}>
-        <Btn label="Se déconnecter" variant="ghost" icon="log-out" onPress={() => setConfirmOut(true)} />
+        <Btn label={tr('logout')} variant="ghost" icon="log-out" onPress={() => setConfirmOut(true)} />
       </View>
       <Confirm visible={confirmOut} title="Se déconnecter ?" text="Vous devrez vous reconnecter pour suivre vos tickets."
         confirmLabel="Oui, me déconnecter" danger onCancel={() => setConfirmOut(false)} onConfirm={() => logout()} />

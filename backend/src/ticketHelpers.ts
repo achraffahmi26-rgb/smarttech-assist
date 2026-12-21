@@ -181,6 +181,17 @@ export async function createTicket(input: CreateTicketInput) {
     "PROBLEM_IDENTIFIED",
     `Classification ${classification} · catégorie « ${category.name} » (${kind}) · priorité ${priority.level} (${priority.score}/100).`,
   );
+  const urgent = ticket.priorityLevel === "CRITIQUE" || ticket.priorityLevel === "HAUTE";
+  await notify(
+    input.studentId,
+    "TICKET_CREATED",
+    `Ticket ${ticket.code} enregistré`,
+    `${ticket.title} — priorité ${ticket.priorityLevel} (${ticket.priorityScore}/100). ` +
+      "Diagnostic et main-d'œuvre gratuits.",
+    ticket.id,
+    undefined,
+    { urgent },
+  );
   if (technicianId) {
     await addHistory(ticket.id, technicianId, "AUTO_ASSIGNED", "Assignation automatique (spécialité + charge).");
     await notify(
@@ -189,6 +200,8 @@ export async function createTicket(input: CreateTicketInput) {
       `Nouveau ticket ${ticket.code}`,
       `${ticket.title} — priorité ${ticket.priorityLevel} (${ticket.priorityScore}/100).`,
       ticket.id,
+      undefined,
+      { urgent },
     );
   }
   return prisma.ticket.findUniqueOrThrow({ where: { id: ticket.id }, include: ticketInclude });

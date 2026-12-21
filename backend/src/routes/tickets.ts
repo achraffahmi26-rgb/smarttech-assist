@@ -9,6 +9,7 @@ import { requireAuth, requireRole } from "../auth";
 import { addHistory, asyncHandler, notify, paramId, parseBody, presentTicket, presentTicketDetail } from "../helpers";
 import { canAccessTicket, createTicket, ticketInclude, ticketListInclude } from "../ticketHelpers";
 import { notifyIncidentStudents } from "../incidents";
+import { APPOINTMENT_TYPES } from "../appointments";
 
 export const ticketsRouter = Router();
 
@@ -198,8 +199,19 @@ ticketsRouter.patch(
     }
     const otherId = user.id === ticket.studentId ? ticket.technicianId : ticket.studentId;
     if (otherId) {
-      await notify(otherId, "TICKET_STATUS", `Ticket ${ticket.code} : ${body.status}`,
-        body.note || `Le statut du ticket est passé à ${body.status}.`, id);
+      const pcReady = body.status === "RESOLU" && otherId === ticket.studentId;
+      await notify(
+        otherId,
+        pcReady ? "PC_READY" : "TICKET_STATUS",
+        pcReady
+          ? `PC prêt (${ticket.code})`
+          : `Ticket ${ticket.code} : ${body.status}`,
+        body.note ||
+          (pcReady
+            ? "Votre PC est réparé et prêt. Le rapport PDF est disponible."
+            : `Le statut du ticket est passé à ${body.status}.`),
+        id,
+      );
     }
     // "Moi aussi" members follow the group: tell them when a grouped
     // ticket is resolved (the collective problem may be fixed).
@@ -237,7 +249,10 @@ ticketsRouter.post(
     await prisma.ticket.update({ where: { id }, data: { technicianId: tech.id } });
     await addHistory(id, req.user!.id, "ASSIGNED", `Assigné à ${tech.firstName} ${tech.lastName}.`);
     await notify(tech.id, "TICKET_ASSIGNED", `Ticket ${ticket.code} assigné`,
-      `${ticket.title} — priorité ${ticket.priorityLevel}.`, id);
+      `${ticket.title} — priorité ${ticket.priorityLevel}.`, id, undefined,
+      { urgent: ticket.priorityLevel === "CRITIQUE" || ticket.priorityLevel === "HAUTE" });
+    await notify(ticket.studentId, "TICKET_ASSIGNED", `Technicien assigné (${ticket.code})`,
+      `${tech.firstName} ${tech.lastName} prend en charge votre demande.`, id);
     res.json(presentTicketDetail((await loadTicket(id))!));
   }),
 );
@@ -260,6 +275,8 @@ ticketsRouter.post(
       data: { technicianId: req.user!.id, status: ticket.status === "NOUVEAU" ? "EN_COURS" : ticket.status },
     });
     await addHistory(id, req.user!.id, "CLAIMED", "Ticket pris en charge par le technicien.");
+    await notify(ticket.studentId, "TICKET_ASSIGNED", `Technicien assigné (${ticket.code})`,
+      `${req.user!.firstName} ${req.user!.lastName} prend en charge votre demande.`, id);
     res.json(presentTicketDetail((await loadTicket(id))!));
   }),
 );
@@ -288,6 +305,15 @@ ticketsRouter.post(
     if (otherId) {
       await notify(otherId, "TICKET_MESSAGE", `Nouveau message sur ${ticket.code}`,
         body.body.slice(0, 140), id);
+    } else {
+      // No technician assigned yet: admins see the student's message.
+      const admins = await prisma.user.findMany({
+        where: { role: "ADMIN", isActive: true }, select: { id: true },
+      });
+      for (const admin of admins) {
+        await notify(admin.id, "TICKET_MESSAGE", `Nouveau message sur ${ticket.code}`,
+          body.body.slice(0, 140), id);
+      }
     }
     res.status(201).json(message);
   }),
@@ -434,20 +460,26 @@ ticketsRouter.post(
       res.status(400).json({ error: "Ce devis a déjà été tranché." });
       return;
     }
-    const updated = await prisma.partQuote.update({
-      where: { id },
-      data: { status: body.decision, decisionAt: new Date() },
-    });
     const newStatus = body.decision === "ACCEPTED" ? "EN_COURS" : "EN_ATTENTE_ETUDIANT";
-    await prisma.ticket.update({ where: { id: quote.ticketId }, data: { status: newStatus } });
-    await addHistory(quote.ticketId, req.user!.id,
-      body.decision === "ACCEPTED" ? "QUOTE_ACCEPTED" : "QUOTE_REFUSED",
-      `Devis ${quote.partName} · pièce ${quote.priceMad} MAD · main-d'œuvre 0 MAD : ${body.decision === "ACCEPTED" ? "accepté explicitement" : "refusé"} par l'étudiant.`);
-    if (quote.ticket.technicianId) {
-      await notify(quote.ticket.technicianId, "QUOTE_DECISION",
-        `Devis ${body.decision === "ACCEPTED" ? "accepté" : "refusé"} (${quote.ticket.code})`,
-        `${quote.partName} : ${quote.priceMad} MAD.`, quote.ticketId);
-    }
+    // Quote decision, ticket status, history and notification commit together.
+    const updated = await prisma.$transaction(async (tx) => {
+      const decided = await tx.partQuote.update({
+        where: { id },
+        data: { status: body.decision, decisionAt: new Date() },
+      });
+      await tx.ticket.update({ where: { id: quote.ticketId }, data: { status: newStatus } });
+      await addHistory(quote.ticketId, req.user!.id,
+        body.decision === "ACCEPTED" ? "QUOTE_ACCEPTED" : "QUOTE_REFUSED",
+        `Devis ${quote.partName} · pièce ${quote.priceMad} MAD · main-d'œuvre 0 MAD : ${body.decision === "ACCEPTED" ? "accepté explicitement" : "refusé"} par l'étudiant.`,
+        tx);
+      if (quote.ticket.technicianId) {
+        await notify(quote.ticket.technicianId, "QUOTE_DECISION",
+          `Devis ${body.decision === "ACCEPTED" ? "accepté" : "refusé"} (${quote.ticket.code})`,
+          `${quote.partName} : ${quote.priceMad} MAD.`, quote.ticketId, undefined,
+          { db: tx });
+      }
+      return decided;
+    });
     res.json({ ...updated, laborMad: 0, totalMad: updated.priceMad, ticketStatus: newStatus });
   }),
 );
@@ -478,18 +510,24 @@ ticketsRouter.post(
         return;
       }
     }
-    const repair = await prisma.repairRecord.create({
-      data: {
-        ticketId: id,
-        technicianId: req.user!.id,
-        summary: body.summary,
-        partReplaced: body.partReplaced ?? null,
-      },
+    // Repair record, history and notification commit together.
+    const repair = await prisma.$transaction(async (tx) => {
+      const created = await tx.repairRecord.create({
+        data: {
+          ticketId: id,
+          technicianId: req.user!.id,
+          summary: body.summary,
+          partReplaced: body.partReplaced ?? null,
+        },
+      });
+      await addHistory(id, req.user!.id, "REPAIR_DONE",
+        body.partReplaced ? `${body.summary} (pièce remplacée : ${body.partReplaced})` : body.summary,
+        tx);
+      await notify(ticket.studentId, "REPAIR_DONE",
+        `Réparation terminée, PC prêt (${ticket.code})`, body.summary, id,
+        undefined, { db: tx });
+      return created;
     });
-    await addHistory(id, req.user!.id, "REPAIR_DONE",
-      body.partReplaced ? `${body.summary} (pièce remplacée : ${body.partReplaced})` : body.summary);
-    await notify(ticket.studentId, "REPAIR_DONE", `Réparation effectuée (${ticket.code})`,
-      body.summary, id);
     res.status(201).json(repair);
   }),
 );
@@ -526,6 +564,11 @@ ticketsRouter.post(
     });
     await addHistory(id, req.user!.id, "FEEDBACK_SENT",
       `Note ${body.rating}/5${body.comment ? ` : ${body.comment}` : ""}`);
+    if (ticket.technicianId) {
+      await notify(ticket.technicianId, "FEEDBACK_RECEIVED",
+        `Avis reçu (${ticket.code}) : ${body.rating}/5`,
+        body.comment || "L'étudiant a évalué la réparation.", id);
+    }
     res.status(201).json(feedback);
   }),
 );
@@ -556,6 +599,31 @@ ticketsRouter.get(
   }),
 );
 
+/** Overlap check for technician AND student (double-booking prevention). */
+async function appointmentConflict(input: {
+  technicianId: number;
+  studentId: number;
+  startsAt: Date;
+  endsAt: Date;
+  excludeId?: number;
+}): Promise<"technician" | "student" | null> {
+  const overlap = {
+    status: { in: ["PENDING", "CONFIRMED"] },
+    startsAt: { lt: input.endsAt },
+    endsAt: { gt: input.startsAt },
+    ...(input.excludeId ? { id: { not: input.excludeId } } : {}),
+  };
+  if (await prisma.appointment.findFirst({
+    where: { ...overlap, technicianId: input.technicianId },
+  })) return "technician";
+  if (await prisma.appointment.findFirst({
+    where: { ...overlap, studentId: input.studentId },
+  })) return "student";
+  return null;
+}
+
+const appointmentTypeSchema = z.enum(APPOINTMENT_TYPES);
+
 ticketsRouter.post(
   "/appointments",
   requireAuth,
@@ -567,6 +635,7 @@ ticketsRouter.post(
         studentId: z.number().int().positive().optional(),
         startsAt: z.string().datetime(),
         endsAt: z.string().datetime(),
+        type: appointmentTypeSchema.optional(),
         note: z.string().optional(),
       }),
       req, res,
@@ -595,18 +664,18 @@ ticketsRouter.post(
         return;
       }
     }
-    const conflict = await prisma.appointment.findFirst({
-      where: {
-        technicianId: body.technicianId,
-        status: { in: ["PENDING", "CONFIRMED"] },
-        startsAt: { lt: endsAt },
-        endsAt: { gt: startsAt },
-      },
+    const conflict = await appointmentConflict({
+      technicianId: body.technicianId, studentId, startsAt, endsAt,
     });
     if (conflict) {
-      res.status(409).json({ error: "Le technicien a déjà un rendez-vous sur ce créneau." });
+      res.status(409).json({
+        error: conflict === "technician"
+          ? "Le technicien a déjà un rendez-vous sur ce créneau."
+          : "L'étudiant a déjà un rendez-vous sur ce créneau.",
+      });
       return;
     }
+    const status = user.role === "STUDENT" ? "PENDING" : "CONFIRMED";
     const appointment = await prisma.appointment.create({
       data: {
         ticketId: body.ticketId ?? null,
@@ -614,17 +683,23 @@ ticketsRouter.post(
         technicianId: body.technicianId,
         startsAt,
         endsAt,
+        type: body.type ?? "DIAGNOSTIC_PHYSIQUE",
         note: body.note ?? "",
-        status: user.role === "STUDENT" ? "PENDING" : "CONFIRMED",
+        status,
       },
     });
     if (body.ticketId) {
       await addHistory(body.ticketId, user.id, "APPOINTMENT_CREATED",
-        `Rendez-vous le ${startsAt.toLocaleString("fr-FR")} avec le technicien.`);
+        `Rendez-vous ${appointment.type} le ${startsAt.toLocaleString("fr-FR")} avec le technicien.`);
     }
     const otherId = user.id === studentId ? body.technicianId : studentId;
-    await notify(otherId, "APPOINTMENT", "Nouveau rendez-vous",
-      `Rendez-vous le ${startsAt.toLocaleString("fr-FR")}.`, body.ticketId ?? undefined);
+    await notify(
+      otherId,
+      status === "CONFIRMED" ? "APPOINTMENT_CONFIRMED" : "APPOINTMENT",
+      status === "CONFIRMED" ? "Rendez-vous confirmé" : "Nouveau rendez-vous",
+      `Rendez-vous ${appointment.type} le ${startsAt.toLocaleString("fr-FR")}.`,
+      body.ticketId ?? undefined,
+    );
     res.status(201).json(appointment);
   }),
 );
@@ -636,7 +711,13 @@ ticketsRouter.patch(
     const id = paramId(req, res);
     if (!id) return;
     const body = parseBody(
-      z.object({ status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "DONE"]) }),
+      z.object({
+        status: z.enum(["PENDING", "CONFIRMED", "CANCELLED", "DONE"]).optional(),
+        startsAt: z.string().datetime().optional(),
+        endsAt: z.string().datetime().optional(),
+        type: appointmentTypeSchema.optional(),
+        note: z.string().optional(),
+      }).refine((b) => Object.keys(b).length > 0, "Aucune modification fournie."),
       req, res,
     );
     if (!body) return;
@@ -647,18 +728,118 @@ ticketsRouter.patch(
       res.status(403).json({ error: "Accès refusé." });
       return;
     }
-    if (user.role === "STUDENT" && body.status !== "CANCELLED") {
-      res.status(403).json({ error: "Un étudiant peut seulement annuler son rendez-vous." });
+    if (user.role === "STUDENT" && body.status && body.status !== "CANCELLED") {
+      res.status(403).json({
+        error: "Un étudiant peut seulement annuler ou reporter son rendez-vous.",
+      });
       return;
     }
-    const updated = await prisma.appointment.update({ where: { id }, data: { status: body.status } });
+    const rescheduling = body.startsAt !== undefined || body.endsAt !== undefined;
+    if (rescheduling && ["CANCELLED", "DONE"].includes(appointment.status) && !body.status) {
+      res.status(400).json({ error: "Un rendez-vous annulé ou terminé ne peut pas être reporté." });
+      return;
+    }
+    const durationMs = appointment.endsAt.getTime() - appointment.startsAt.getTime();
+    const startsAt = body.startsAt ? new Date(body.startsAt) : appointment.startsAt;
+    const endsAt = body.endsAt
+      ? new Date(body.endsAt)
+      : body.startsAt
+        ? new Date(startsAt.getTime() + durationMs)
+        : appointment.endsAt;
+    if (endsAt <= startsAt) {
+      res.status(400).json({ error: "La fin doit être après le début." });
+      return;
+    }
+    const nextStatus = body.status
+      ?? (rescheduling && user.role === "STUDENT" ? "PENDING" : appointment.status);
+    if (rescheduling && ["PENDING", "CONFIRMED"].includes(nextStatus)) {
+      const conflict = await appointmentConflict({
+        technicianId: appointment.technicianId,
+        studentId: appointment.studentId,
+        startsAt, endsAt, excludeId: id,
+      });
+      if (conflict) {
+        res.status(409).json({
+          error: conflict === "technician"
+            ? "Le technicien a déjà un rendez-vous sur ce créneau."
+            : "L'étudiant a déjà un rendez-vous sur ce créneau.",
+        });
+        return;
+      }
+    }
+    const updated = await prisma.appointment.update({
+      where: { id },
+      data: {
+        status: nextStatus,
+        startsAt,
+        endsAt,
+        ...(body.type ? { type: body.type } : {}),
+        ...(body.note !== undefined ? { note: body.note } : {}),
+      },
+    });
     if (appointment.ticketId) {
-      await addHistory(appointment.ticketId, user.id, "APPOINTMENT_STATUS",
-        `Rendez-vous du ${appointment.startsAt.toLocaleString("fr-FR")} : ${body.status}.`);
+      await addHistory(
+        appointment.ticketId, user.id,
+        rescheduling
+          ? "APPOINTMENT_RESCHEDULED"
+          : nextStatus === "CANCELLED"
+            ? "APPOINTMENT_CANCELLED"
+            : "APPOINTMENT_STATUS",
+        rescheduling
+          ? `Rendez-vous reporté au ${startsAt.toLocaleString("fr-FR")} (${updated.type}, ${nextStatus}).`
+          : `Rendez-vous du ${appointment.startsAt.toLocaleString("fr-FR")} : ${nextStatus}.`,
+      );
     }
     const otherId = user.id === appointment.studentId ? appointment.technicianId : appointment.studentId;
-    await notify(otherId, "APPOINTMENT", `Rendez-vous ${body.status}`,
-      `Le rendez-vous du ${appointment.startsAt.toLocaleString("fr-FR")} est passé à ${body.status}.`,
+    await notify(
+      otherId,
+      rescheduling
+        ? "APPOINTMENT_RESCHEDULED"
+        : nextStatus === "CONFIRMED"
+          ? "APPOINTMENT_CONFIRMED"
+          : nextStatus === "CANCELLED"
+            ? "APPOINTMENT_CANCELLED"
+            : "APPOINTMENT",
+      rescheduling
+        ? "Rendez-vous reporté"
+        : nextStatus === "CONFIRMED"
+          ? "Rendez-vous confirmé"
+          : `Rendez-vous ${nextStatus}`,
+      `Rendez-vous ${updated.type} le ${startsAt.toLocaleString("fr-FR")} : ${nextStatus}.`,
+      appointment.ticketId ?? undefined,
+    );
+    res.json(updated);
+  }),
+);
+
+// Cancel alias (soft: status CANCELLED, history preserved).
+ticketsRouter.delete(
+  "/appointments/:id",
+  requireAuth,
+  asyncHandler(async (req, res) => {
+    const id = paramId(req, res);
+    if (!id) return;
+    const appointment = await prisma.appointment.findUnique({ where: { id } });
+    if (!appointment) { res.status(404).json({ error: "Rendez-vous introuvable." }); return; }
+    const user = req.user!;
+    if (user.role !== "ADMIN" && appointment.studentId !== user.id && appointment.technicianId !== user.id) {
+      res.status(403).json({ error: "Accès refusé." });
+      return;
+    }
+    if (appointment.status === "CANCELLED") {
+      res.json(appointment);
+      return;
+    }
+    const updated = await prisma.appointment.update({
+      where: { id }, data: { status: "CANCELLED" },
+    });
+    if (appointment.ticketId) {
+      await addHistory(appointment.ticketId, user.id, "APPOINTMENT_CANCELLED",
+        `Rendez-vous du ${appointment.startsAt.toLocaleString("fr-FR")} annulé.`);
+    }
+    const otherId = user.id === appointment.studentId ? appointment.technicianId : appointment.studentId;
+    await notify(otherId, "APPOINTMENT_CANCELLED", "Rendez-vous annulé",
+      `Le rendez-vous du ${appointment.startsAt.toLocaleString("fr-FR")} est annulé.`,
       appointment.ticketId ?? undefined);
     res.json(updated);
   }),

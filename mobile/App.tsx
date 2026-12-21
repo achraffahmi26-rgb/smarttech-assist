@@ -9,6 +9,7 @@ import { Inter_600SemiBold } from '@expo-google-fonts/inter/600SemiBold';
 import { Inter_700Bold } from '@expo-google-fonts/inter/700Bold';
 import { useAuth } from './src/store';
 import { colors, font } from './src/theme';
+import { t as translate, I18nKey } from './src/i18n';
 import { Icon } from './src/icons';
 import { Avatar, Nav, fullName } from './src/components';
 import {
@@ -21,28 +22,28 @@ import {
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 15_000 } } });
 
-interface TabDef { key: string; label: string; icon: string; render: (nav: Nav) => React.ReactNode; raised?: boolean }
+interface TabDef { key: string; labelKey: I18nKey; icon: string; render: (nav: Nav) => React.ReactNode; raised?: boolean }
 
 function tabsFor(role: string): TabDef[] {
   if (role === 'TECHNICIAN') return [
-    { key: 'dashboard', label: 'Tableau de bord', icon: 'dashboard', render: (n) => <TechDashboard nav={n} /> },
-    { key: 'tickets', label: 'Tickets', icon: 'ticket', render: (n) => <TechTickets nav={n} /> },
-    { key: 'planning', label: 'Planning', icon: 'calendar', render: (n) => <AppointmentsScreen nav={n} /> },
-    { key: 'knowledge', label: 'Connaissances', icon: 'book', render: (n) => <KnowledgeScreen nav={n} /> },
-    { key: 'profile', label: 'Profil', icon: 'user', render: (n) => <ProfileScreen nav={n} /> },
+    { key: 'dashboard', labelKey: 'dashboard', icon: 'dashboard', render: (n) => <TechDashboard nav={n} /> },
+    { key: 'tickets', labelKey: 'tickets', icon: 'ticket', render: (n) => <TechTickets nav={n} /> },
+    { key: 'planning', labelKey: 'planning', icon: 'calendar', render: (n) => <AppointmentsScreen nav={n} /> },
+    { key: 'knowledge', labelKey: 'knowledge', icon: 'book', render: (n) => <KnowledgeScreen nav={n} /> },
+    { key: 'profile', labelKey: 'profile', icon: 'user', render: (n) => <ProfileScreen nav={n} /> },
   ];
   if (role === 'ADMIN') return [
-    { key: 'dashboard', label: 'Vue d’ensemble', icon: 'dashboard', render: (n) => <AdminDashboard nav={n} /> },
-    { key: 'tickets', label: 'Tickets', icon: 'ticket', render: (n) => <TechTickets nav={n} /> },
-    { key: 'users', label: 'Utilisateurs', icon: 'users', render: (n) => <AdminUsers nav={n} /> },
-    { key: 'incidents', label: 'Incidents', icon: 'layers', render: (n) => <IncidentsScreen nav={n} /> },
-    { key: 'settings', label: 'Paramètres', icon: 'settings', render: (n) => <AdminSettings nav={n} /> },
+    { key: 'dashboard', labelKey: 'overview', icon: 'dashboard', render: (n) => <AdminDashboard nav={n} /> },
+    { key: 'tickets', labelKey: 'tickets', icon: 'ticket', render: (n) => <TechTickets nav={n} /> },
+    { key: 'users', labelKey: 'users', icon: 'users', render: (n) => <AdminUsers nav={n} /> },
+    { key: 'incidents', labelKey: 'incidents', icon: 'layers', render: (n) => <IncidentsScreen nav={n} /> },
+    { key: 'settings', labelKey: 'settings', icon: 'settings', render: (n) => <AdminSettings nav={n} /> },
   ];
   return [
-    { key: 'home', label: 'Accueil', icon: 'home', render: (n) => <HomeScreen nav={n} /> },
-    { key: 'tickets', label: 'Tickets', icon: 'ticket', render: (n) => <TicketsScreen nav={n} /> },
-    { key: 'ai', label: 'IA', icon: 'sparkles', raised: true, render: (n) => <AiScreen nav={n} /> },
-    { key: 'profile', label: 'Profil', icon: 'user', render: (n) => <ProfileScreen nav={n} /> },
+    { key: 'home', labelKey: 'home', icon: 'home', render: (n) => <HomeScreen nav={n} /> },
+    { key: 'tickets', labelKey: 'tickets', icon: 'ticket', render: (n) => <TicketsScreen nav={n} /> },
+    { key: 'ai', labelKey: 'ai', icon: 'sparkles', raised: true, render: (n) => <AiScreen nav={n} /> },
+    { key: 'profile', labelKey: 'profile', icon: 'user', render: (n) => <ProfileScreen nav={n} /> },
   ];
 }
 
@@ -60,6 +61,9 @@ const STACK: Record<string, (nav: Nav, params: any) => React.ReactNode> = {
 
 function Shell() {
   const user = useAuth((s) => s.user);
+  const themeMode = useAuth((s) => s.themeMode);
+  const language = useAuth((s) => s.language);
+  void themeMode; void language; // re-render on mode/language change
   const [tab, setTabState] = useState('home');
   const [stack, setStack] = useState<{ screen: string; params?: any }[]>([]);
   const wide = useWindowDimensions().width >= 900;
@@ -99,14 +103,14 @@ function Shell() {
               <Pressable key={t.key} onPress={() => nav.setTab(t.key)}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, paddingHorizontal: 12, borderRadius: 10, backgroundColor: active ? 'rgba(255,255,255,0.12)' : 'transparent' }}>
                 <Icon name={t.icon} size={20} color={active ? '#7FD1D9' : '#C9D6E2'} />
-                <Text style={{ color: active ? '#fff' : '#C9D6E2', fontWeight: active ? '700' : '500', fontSize: 15 }}>{t.label}</Text>
+                <Text style={{ color: active ? '#fff' : '#C9D6E2', fontWeight: active ? '700' : '500', fontSize: 15 }}>{translate(language, t.labelKey)}</Text>
               </Pressable>
             );
           })}
           <View style={{ flex: 1 }} />
           <Pressable onPress={() => nav.go('notifications')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, paddingHorizontal: 12 }}>
             <Icon name="bell" size={20} color="#C9D6E2" />
-            <Text style={{ color: '#C9D6E2', fontSize: 15 }}>Notifications</Text>
+            <Text style={{ color: '#C9D6E2', fontSize: 15 }}>{translate(language, 'notifications')}</Text>
           </Pressable>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.15)', paddingTop: 16, marginTop: 8 }}>
             <Avatar user={user} size={38} />
@@ -125,29 +129,29 @@ function Shell() {
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <View style={{ flex: 1 }}>{content}</View>
       <View style={{
-        flexDirection: 'row', backgroundColor: '#fff', borderTopWidth: 1, borderTopColor: colors.border,
+        flexDirection: 'row', backgroundColor: colors.card, borderTopWidth: 1, borderTopColor: colors.border,
         paddingBottom: 10, paddingTop: 6, paddingHorizontal: 8,
       }}>
         {tabs.map((t) => {
           const active = !top && activeTab === t.key;
           if (t.raised) {
             return (
-              <Pressable key={t.key} onPress={() => nav.setTab(t.key)} style={{ flex: 1, alignItems: 'center' }} accessibilityLabel={t.label}>
+              <Pressable key={t.key} onPress={() => nav.setTab(t.key)} style={{ flex: 1, alignItems: 'center' }} accessibilityLabel={translate(language, t.labelKey)}>
                 <View style={{
                   width: 52, height: 52, borderRadius: 26, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center',
-                  marginTop: -22, borderWidth: 3, borderColor: '#fff',
+                  marginTop: -22, borderWidth: 3, borderColor: colors.card,
                   shadowColor: colors.navy, shadowOpacity: 0.2, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 4,
                 }}>
                   <Icon name={t.icon} size={24} color="#fff" />
                 </View>
-                <Text style={{ fontSize: 11, marginTop: 3, color: active ? colors.navy : colors.muted, fontWeight: active ? '800' : '600' }}>{t.label}</Text>
+                <Text style={{ fontSize: 11, marginTop: 3, color: active ? colors.heading : colors.muted, fontWeight: active ? '800' : '600' }}>{translate(language, t.labelKey)}</Text>
               </Pressable>
             );
           }
           return (
-            <Pressable key={t.key} onPress={() => nav.setTab(t.key)} style={{ flex: 1, alignItems: 'center', paddingVertical: 4 }} accessibilityLabel={t.label}>
-              <Icon name={t.icon} size={23} color={active ? colors.navy : colors.muted} />
-              <Text style={{ fontSize: 11, marginTop: 3, color: active ? colors.navy : colors.muted, fontWeight: active ? '800' : '600' }}>{t.label}</Text>
+            <Pressable key={t.key} onPress={() => nav.setTab(t.key)} style={{ flex: 1, alignItems: 'center', paddingVertical: 4 }} accessibilityLabel={translate(language, t.labelKey)}>
+              <Icon name={t.icon} size={23} color={active ? colors.heading : colors.muted} />
+              <Text style={{ fontSize: 11, marginTop: 3, color: active ? colors.heading : colors.muted, fontWeight: active ? '800' : '600' }}>{translate(language, t.labelKey)}</Text>
             </Pressable>
           );
         })}
@@ -157,12 +161,13 @@ function Shell() {
 }
 
 export default function App() {
+  const themeMode = useAuth((s) => s.themeMode);
   const [fontsLoaded] = useFonts({ Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold });
   // Inter si chargeable, sinon police système (fallback silencieux)
   void fontsLoaded;
   return (
     <QueryClientProvider client={queryClient}>
-      <StatusBar style="dark" />
+      <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} />
       <Shell />
     </QueryClientProvider>
   );

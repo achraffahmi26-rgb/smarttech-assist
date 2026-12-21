@@ -6,6 +6,8 @@ import { requireAuth, requireRole, signToken } from "../auth";
 import { asyncHandler, getPriorityRule, paramId, parseBody, publicUserSelect, slugify } from "../helpers";
 import { OPEN_STATUSES, isOverdue } from "../priority";
 import { buildHealthMetrics, healthLabel, normalizeMetricSources } from "../health";
+import { sortNotifications } from "../notifications";
+import { verifyTotp } from "../totp";
 
 export const coreRouter = Router();
 
@@ -77,7 +79,12 @@ coreRouter.post(
   "/auth/login",
   asyncHandler(async (req, res) => {
     const body = parseBody(
-      z.object({ email: z.string().email(), password: z.string().min(1) }),
+      z.object({
+        email: z.string().email(),
+        password: z.string().min(1),
+        totpCode: z.string().optional(),
+        code: z.string().optional(),
+      }),
       req, res,
     );
     if (!body) return;
@@ -89,6 +96,20 @@ coreRouter.post(
     if (!user.isActive) {
       res.status(403).json({ error: "Compte désactivé. Contactez un administrateur." });
       return;
+    }
+    if (user.totpEnabled) {
+      const totpCode = body.totpCode ?? body.code;
+      if (!totpCode) {
+        res.status(401).json({
+          error: "Code de double authentification (2FA) requis.",
+          requires2fa: true,
+        });
+        return;
+      }
+      if (!user.totpSecret || !verifyTotp(user.totpSecret, totpCode)) {
+        res.status(401).json({ error: "Code 2FA invalide.", requires2fa: true });
+        return;
+      }
     }
     const pub = await prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: publicUserSelect });
     res.json({ token: signToken(pub), user: pub });
@@ -302,14 +323,19 @@ coreRouter.get(
   "/notifications",
   requireAuth,
   asyncHandler(async (req, res) => {
-    const notifications = await prisma.notification.findMany({
-      where: { userId: req.user!.id },
-      orderBy: { createdAt: "desc" },
-      take: 100,
-    });
+    const unreadOnly = ["1", "true"].includes(String(req.query.unread ?? ""));
+    const [notifications, unreadCount] = await Promise.all([
+      prisma.notification.findMany({
+        where: { userId: req.user!.id, ...(unreadOnly ? { isRead: false } : {}) },
+        orderBy: { createdAt: "desc" },
+        take: 500,
+      }),
+      prisma.notification.count({ where: { userId: req.user!.id, isRead: false } }),
+    ]);
+    // History, smart order: unread first, HIGH > NORMAL > LOW, newest first.
     res.json({
-      notifications,
-      unreadCount: notifications.filter((n) => !n.isRead).length,
+      notifications: sortNotifications(notifications).slice(0, 100),
+      unreadCount,
     });
   }),
 );
@@ -412,7 +438,7 @@ coreRouter.get(
         prisma.notification.findMany({
           where: { userId: user.id, isRead: false },
           orderBy: { createdAt: "desc" },
-          take: 5,
+          take: 50,
         }),
       ]);
       const ticketStatusCounts: Record<string, number> = Object.fromEntries(
@@ -447,7 +473,7 @@ coreRouter.get(
         nextAppointment,
         repairHistory: { resolvedCount: resolved, recent: recentResolved },
         healthAlerts,
-        importantNotifications,
+        importantNotifications: sortNotifications(importantNotifications).slice(0, 5),
         unreadNotifications: notifications,
       });
       return;

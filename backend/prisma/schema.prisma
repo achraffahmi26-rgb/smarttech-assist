@@ -18,6 +18,8 @@
 //   DeviceHealthSnapshot.osUpdateStatus UP_TO_DATE | UPDATE_AVAILABLE | OUTDATED | UNKNOWN
 //   DiagnosisStep.kind       QUESTION | SOLUTION_ATTEMPT
 //   DiagnosisStep.outcome    RESOLVED | FAILED (solution attempts only)
+//   Notification.priority    HIGH | NORMAL | LOW
+//   Appointment.type         DIAGNOSTIC_PHYSIQUE | REMPLACEMENT_PIECE | VERIFICATION_POST_REPARATION
 //   metricSourcesJson values DETECTED | MANUAL | UNAVAILABLE (per metric)
 
 generator client {
@@ -38,6 +40,8 @@ model User {
   role         String   @default("STUDENT")
   phone        String?
   isActive     Boolean  @default(true)
+  totpSecret   String? // RFC 6238 secret; never returned by the API or logged
+  totpEnabled  Boolean  @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -56,6 +60,7 @@ model User {
   partQuotes        PartQuote[]
   repairRecords     RepairRecord[]
   feedbacks         Feedback[]
+  knowledgeFeedbacks KnowledgeFeedback[]
   incidentMemberships IncidentMember[]
   healthSnapshots     DeviceHealthSnapshot[]
   studentRemoteSessions    RemoteSession[] @relation("RemoteStudent")
@@ -159,6 +164,11 @@ model Ticket {
   incidents   IncidentTicket[]
   remoteSessions RemoteSession[]
   diagnosisSessions DiagnosisSession[]
+
+  @@index([studentId])
+  @@index([technicianId])
+  @@index([status])
+  @@index([createdAt])
 }
 
 model TicketAttachment {
@@ -191,6 +201,9 @@ model TicketMessage {
   createdAt DateTime @default(now())
   ticket    Ticket   @relation(fields: [ticketId], references: [id], onDelete: Cascade)
   author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId])
+  @@index([ticketId, createdAt])
 }
 
 model KnowledgeArticle {
@@ -208,6 +221,7 @@ model KnowledgeArticle {
   updatedAt    DateTime @updatedAt
   author       User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
   diagnosisSessions DiagnosisSession[]
+  feedbacks    KnowledgeFeedback[]
 }
 
 model DiagnosisSession {
@@ -233,6 +247,9 @@ model DiagnosisSession {
   article        KnowledgeArticle? @relation(fields: [articleId], references: [id], onDelete: SetNull)
   ticket         Ticket?           @relation(fields: [ticketId], references: [id], onDelete: SetNull)
   steps          DiagnosisStep[]
+
+  @@index([studentId])
+  @@index([studentId, createdAt])
 }
 
 model DiagnosisStep {
@@ -255,12 +272,16 @@ model Appointment {
   startsAt     DateTime
   endsAt       DateTime
   status       String   @default("PENDING")
+  type         String   @default("DIAGNOSTIC_PHYSIQUE")
   note         String   @default("") @db.Text
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   ticket       Ticket?  @relation(fields: [ticketId], references: [id], onDelete: SetNull)
   student      User     @relation("AppointmentStudent", fields: [studentId], references: [id], onDelete: Cascade)
   technician   User     @relation("AppointmentTechnician", fields: [technicianId], references: [id], onDelete: Cascade)
+
+  @@index([technicianId, startsAt])
+  @@index([studentId, startsAt])
 }
 
 model PartQuote {
@@ -293,6 +314,7 @@ model Notification {
   id              Int      @id @default(autoincrement())
   userId          Int
   type            String   @default("INFO")
+  priority        String   @default("NORMAL") // HIGH | NORMAL | LOW, derived from type
   title           String
   body            String   @default("") @db.Text
   isRead          Boolean  @default(false)
@@ -300,6 +322,9 @@ model Notification {
   relatedIncidentGroupId Int?
   createdAt       DateTime @default(now())
   user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([userId, isRead, createdAt])
 }
 
 model Feedback {
@@ -387,4 +412,21 @@ model DeviceHealthSnapshot {
   createdAt            DateTime      @default(now())
   device               StudentDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   student              User          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+}
+
+// One helpful/not-helpful vote per user per article (upserted).
+model KnowledgeFeedback {
+  id        Int      @id @default(autoincrement())
+  articleId Int
+  userId    Int
+  helpful   Boolean
+  comment   String   @default("") @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  article   KnowledgeArticle @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([articleId, userId])
+  @@index([articleId])
+  @@index([userId])
 }

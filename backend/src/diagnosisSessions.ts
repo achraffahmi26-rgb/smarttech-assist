@@ -97,8 +97,46 @@ export function articleFromStored(s: StoredSolution): KbArticleLike {
  * Past outcomes per article: sessions RESOLVED with that article, plus
  * SOLUTION_ATTEMPT steps marked FAILED. Feeds rankSolutions' estimate.
  */
+export interface KnowledgeFeedbackStats {
+  helpfulCount: number;
+  notHelpfulCount: number;
+  totalCount: number;
+  /** helpful / total, null when nobody voted yet. */
+  helpfulRate: number | null;
+}
+
+export const EMPTY_FEEDBACK_STATS: KnowledgeFeedbackStats = {
+  helpfulCount: 0,
+  notHelpfulCount: 0,
+  totalCount: 0,
+  helpfulRate: null,
+};
+
+/** Helpful/not-helpful vote counts per article id. */
+export async function getKnowledgeFeedbackStats(): Promise<
+  Map<number, KnowledgeFeedbackStats>
+> {
+  const rows = await prisma.knowledgeFeedback.groupBy({
+    by: ["articleId", "helpful"],
+    _count: { _all: true },
+  });
+  const stats = new Map<number, KnowledgeFeedbackStats>();
+  for (const row of rows) {
+    const entry = stats.get(row.articleId) ?? { ...EMPTY_FEEDBACK_STATS };
+    if (row.helpful) entry.helpfulCount = row._count._all;
+    else entry.notHelpfulCount = row._count._all;
+    entry.totalCount = entry.helpfulCount + entry.notHelpfulCount;
+    entry.helpfulRate =
+      entry.totalCount > 0
+        ? Math.round((entry.helpfulCount / entry.totalCount) * 100) / 100
+        : null;
+    stats.set(row.articleId, entry);
+  }
+  return stats;
+}
+
 export async function getArticleOutcomeStats(): Promise<ArticleOutcomeStats> {
-  const [resolved, failed] = await Promise.all([
+  const [resolved, failed, feedbackStats] = await Promise.all([
     prisma.diagnosisSession.groupBy({
       by: ["articleId"],
       where: { status: "RESOLVED", articleId: { not: null } },
@@ -109,6 +147,7 @@ export async function getArticleOutcomeStats(): Promise<ArticleOutcomeStats> {
       where: { kind: "SOLUTION_ATTEMPT", outcome: "FAILED", articleId: { not: null } },
       _count: { _all: true },
     }),
+    getKnowledgeFeedbackStats(),
   ]);
   const stats = new Map<number, { resolved: number; failed: number }>();
   for (const row of resolved) {
@@ -122,6 +161,15 @@ export async function getArticleOutcomeStats(): Promise<ArticleOutcomeStats> {
       entry.failed = row._count._all;
       stats.set(row.articleId, entry);
     }
+  }
+  // KB helpful/not-helpful votes are an extra outcome signal for ranking:
+  // a helpful vote counts like a resolution, a not-helpful one like a
+  // failed attempt (same blend in rankSolutions).
+  for (const [articleId, feedback] of feedbackStats) {
+    const entry = stats.get(articleId) ?? { resolved: 0, failed: 0 };
+    entry.resolved += feedback.helpfulCount;
+    entry.failed += feedback.notHelpfulCount;
+    stats.set(articleId, entry);
   }
   return stats;
 }

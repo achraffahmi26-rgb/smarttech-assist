@@ -1,6 +1,13 @@
 import { Request, Response } from "express";
 import { ZodError, ZodSchema } from "zod";
 import { prisma } from "./prisma";
+import type { Prisma, PrismaClient } from "@prisma/client";
+import {
+  notificationPriorityForType, pushProvider,
+  type NotificationPriority,
+} from "./notifications";
+
+export type DbClient = PrismaClient | Prisma.TransactionClient;
 import { isOverdue } from "./priority";
 import { presentTimeline } from "./timeline";
 
@@ -36,6 +43,7 @@ export const publicUserSelect = {
   role: true,
   phone: true,
   isActive: true,
+  totpEnabled: true, // secret itself is never selected
   createdAt: true,
   studentProfile: true,
   technicianProfile: true,
@@ -54,6 +62,20 @@ export type PublicUser = {
   technicianProfile: unknown;
 };
 
+export interface NotifyOptions {
+  /** Explicit priority; defaults to the one derived from the event type. */
+  priority?: NotificationPriority;
+  /** Urgent ticket (CRITIQUE/HAUTE): upgrades the notification to HIGH. */
+  urgent?: boolean;
+  /** Transaction client when the notification must commit with its event. */
+  db?: DbClient;
+}
+
+/**
+ * Persist an in-app notification (priority derived from the event type)
+ * and hand it to the push provider (no-op until FCM is configured —
+ * docs/NOTIFICATIONS.md). Push failures never break the request.
+ */
 export async function notify(
   userId: number,
   type: string,
@@ -61,14 +83,24 @@ export async function notify(
   body: string,
   relatedTicketId?: number,
   relatedIncidentGroupId?: number,
+  options: NotifyOptions = {},
 ): Promise<void> {
-  await prisma.notification.create({
+  const priority =
+    options.priority ?? notificationPriorityForType(type, { urgent: options.urgent });
+  await (options.db ?? prisma).notification.create({
     data: {
-      userId, type, title, body,
+      userId, type, title, body, priority,
       relatedTicketId: relatedTicketId ?? null,
       relatedIncidentGroupId: relatedIncidentGroupId ?? null,
     },
   });
+  await pushProvider
+    .send({
+      userId, type, priority, title, body,
+      relatedTicketId: relatedTicketId ?? null,
+      relatedIncidentGroupId: relatedIncidentGroupId ?? null,
+    })
+    .catch(() => undefined);
 }
 
 export async function addHistory(
@@ -76,8 +108,9 @@ export async function addHistory(
   actorId: number,
   action: string,
   detail = "",
+  db: DbClient = prisma,
 ): Promise<void> {
-  await prisma.ticketHistory.create({ data: { ticketId, actorId, action, detail } });
+  await db.ticketHistory.create({ data: { ticketId, actorId, action, detail } });
 }
 
 /** Next ticket code ST-YYYY-NNNN, based on the highest existing sequence. */

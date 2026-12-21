@@ -15,7 +15,13 @@
     "orientation": "portrait",
     "plugins": [
       "expo-image-picker",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "SmartTech Assist utilise la caméra uniquement pour scanner le code QR de votre ticket."
+        }
+      ]
     ],
     "scheme": "smarttechassist",
     "slug": "smarttech-assist",
@@ -24,7 +30,7 @@
       "resizeMode": "contain",
       "backgroundColor": "#F2F0E9"
     },
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "version": "1.0.0",
     "web": {
       "bundler": "metro",

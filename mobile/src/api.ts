@@ -35,6 +35,11 @@ async function request<T = any>(path: string, options: RequestInit = {}): Promis
   let data: any = null;
   try { data = text ? JSON.parse(text) : null; } catch { data = text; }
   if (!res.ok) {
+    // Session expirée/révoquée : on déconnecte proprement avec un message,
+    // sauf sur les appels d'authentification eux-mêmes (mauvais mot de passe).
+    if (res.status === 401 && token && !path.startsWith('/api/auth/')) {
+      useAuth.getState().logout('Session expirée : reconnectez-vous pour continuer.');
+    }
     const msg = data?.message || data?.error || (Array.isArray(data?.errors) ? data.errors.join(', ') : null) || `Erreur ${res.status}`;
     throw new ApiError(Array.isArray(msg) ? msg.join(', ') : String(msg), res.status);
   }
@@ -53,6 +58,7 @@ export function asArray<T = any>(data: any): T[] {
   if (Array.isArray(data?.data)) return data.data;
   if (Array.isArray(data?.results)) return data.results;
   if (Array.isArray(data?.tickets)) return data.tickets;
+  if (Array.isArray(data?.notifications)) return data.notifications;
   if (Array.isArray(data?.sessions)) return data.sessions;
   if (Array.isArray(data?.history)) return data.history;
   return [];
@@ -187,6 +193,60 @@ function imageForm(asset: ImageAsset, problem?: string): FormData {
   return form;
 }
 
+
+/** Télécharge un fichier authentifié : blob sur le web, partage système en natif. */
+async function downloadAuthedFile(path: string, fileName: string, mimeType: string): Promise<string> {
+  const token = useAuth.getState().token;
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+  } catch {
+    throw new ApiError(`Serveur injoignable (${API_URL}). Vérifiez que le backend est démarré.`, 0);
+  }
+  if (!res.ok) {
+    if (res.status === 401 && token) {
+      useAuth.getState().logout('Session expirée : reconnectez-vous pour continuer.');
+    }
+    let msg = `Erreur ${res.status}`;
+    try { const j = await res.json(); msg = j?.message || j?.error || msg; } catch { /* ignore */ }
+    throw new ApiError(String(msg), res.status);
+  }
+  // Web : téléchargement direct du blob (avec l'en-tête Authorization).
+  if (typeof document !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = fileName;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    return fileName;
+  }
+  // Natif : écrire dans le cache puis ouvrir le partage système.
+  const buffer = await res.arrayBuffer();
+  const FileSystem = await import('expo-file-system/legacy');
+  const Sharing = await import('expo-sharing');
+  const uri = `${FileSystem.cacheDirectory}${fileName}`;
+  let binary = '';
+  const bytes = new Uint8Array(buffer);
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  await FileSystem.writeAsStringAsync(uri, btoa(binary), {
+    encoding: FileSystem.EncodingType.Base64,
+  });
+  if (await Sharing.isAvailableAsync()) {
+    await Sharing.shareAsync(uri, { mimeType, dialogTitle: fileName });
+  }
+  return fileName;
+}
+
+/* --- Contrat batch 2 (notifications / RDV / QR / satisfaction / 2FA) --- */
+export type NotificationPriority = 'HIGH' | 'NORMAL' | 'LOW';
+export type AppointmentType = 'DIAGNOSTIC_PHYSIQUE' | 'REMPLACEMENT_PIECE' | 'VERIFICATION_POST_REPARATION';
+
 export const api = {
   register: (b: any) => post('/api/auth/register', b),
   login: (b: any) => post('/api/auth/login', b),
@@ -213,6 +273,19 @@ export const api = {
   appointments: () => get('/api/appointments'),
   createAppointment: (b: any) => post('/api/appointments', b),
   updateAppointment: (id: string, b: any) => patch(`/api/appointments/${id}`, b),
+  /** Créneaux libres d'un technicien pour un jour (YYYY-MM-DD). */
+  appointmentAvailability: (technicianId: string, date: string) =>
+    get(`/api/appointments/availability?technicianId=${encodeURIComponent(technicianId)}&date=${encodeURIComponent(date)}`),
+  /** Déplacement : endpoint dédié, repli PATCH générique si absent (404).
+      Un 409 (double réservation) n'est JAMAIS masqué : il remonte tel quel. */
+  rescheduleAppointment: async (id: string, b: any) => {
+    try { return await patch(`/api/appointments/${id}/reschedule`, b); }
+    catch (e: any) { if (e?.status === 404 || e?.status === 405) return patch(`/api/appointments/${id}`, b); throw e; }
+  },
+  cancelAppointment: async (id: string) => {
+    try { return await patch(`/api/appointments/${id}/cancel`); }
+    catch (e: any) { if (e?.status === 404 || e?.status === 405) return patch(`/api/appointments/${id}`, { status: 'ANNULE' }); throw e; }
+  },
   knowledge: (qs = '') => get(`/api/knowledge${qs}`),
   createKnowledge: (b: any) => post('/api/knowledge', b),
   updateKnowledge: (id: string, b: any) => patch(`/api/knowledge/${id}`, b),
@@ -225,7 +298,9 @@ export const api = {
   aiDiagnosisHistory: () => get<DiagnosisHistoryItem[] | { sessions: DiagnosisHistoryItem[] }>('/api/ai/diagnosis/history'),
   createQuote: (ticketId: string, b: any) => post(`/api/tickets/${ticketId}/part-quotes`, b),
   quoteDecision: (id: string, decision: string) => post(`/api/part-quotes/${id}/decision`, { decision }),
-  notifications: () => get('/api/notifications'),
+  notifications: (unreadOnly = false) => get(`/api/notifications${unreadOnly ? '?unread=1' : ''}`),
+  unreadCount: () => get('/api/notifications/unread-count'),
+  markNotificationRead: (id: string) => patch(`/api/notifications/${id}/read`),
   readAllNotifications: () => patch('/api/notifications/read-all'),
   dashboard: () => get<DashboardResponse>('/api/dashboard'),
   adminUsers: () => get('/api/admin/users'),
@@ -251,44 +326,19 @@ export const api = {
   leaveIncident: (id: string) => del(`/api/incidents/${id}/join`),
   deviceHealth: (deviceId: string) => get(`/api/devices/${deviceId}/health`),
   createHealthSnapshot: (deviceId: string, b: any) => post(`/api/devices/${deviceId}/health`, b),
-  downloadReportPdf: async (ticketId: string, code?: string): Promise<string> => {
-    const token = useAuth.getState().token;
-    const res = await fetch(`${API_URL}/api/tickets/${ticketId}/report.pdf`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (!res.ok) {
-      let msg = `Erreur ${res.status}`;
-      try { msg = (await res.json())?.error || msg; } catch { /* ignore */ }
-      throw new ApiError(msg, res.status);
-    }
-    const fileName = `rapport-reparation-${code || ticketId}.pdf`;
-    // Web : téléchargement direct du blob.
-    if (typeof document !== 'undefined' && typeof URL !== 'undefined' && URL.createObjectURL) {
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = fileName;
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
-      return fileName;
-    }
-    // Natif : écrire le PDF dans le cache puis ouvrir le partage système.
-    const buffer = await res.arrayBuffer();
-    const FileSystem = await import('expo-file-system/legacy');
-    const Sharing = await import('expo-sharing');
-    const uri = `${FileSystem.cacheDirectory}${fileName}`;
-    let binary = '';
-    const bytes = new Uint8Array(buffer);
-    const chunk = 0x8000;
-    for (let i = 0; i < bytes.length; i += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-    }
-    await FileSystem.writeAsStringAsync(uri, btoa(binary), {
-      encoding: FileSystem.EncodingType.Base64,
-    });
-    if (await Sharing.isAvailableAsync()) {
-      await Sharing.shareAsync(uri, { mimeType: 'application/pdf', dialogTitle: fileName });
-    }
-    return fileName;
-  },
+  ticketQr: (id: string) => get(`/api/tickets/${id}/qr`),
+  ticketByCode: (code: string) => get(`/api/tickets/by-code/${encodeURIComponent(code)}`),
+  knowledgeFeedback: (id: string, helpful: boolean, comment?: string) =>
+    post(`/api/knowledge/${id}/feedback`, { helpful, comment }),
+  adminSatisfaction: () => get('/api/admin/satisfaction'),
+  search: (q: string, type?: string) =>
+    get(`/api/search?q=${encodeURIComponent(q)}${type ? `&type=${encodeURIComponent(type)}` : ''}`),
+  twoFactorSetup: () => post('/api/auth/2fa/setup'),
+  twoFactorEnable: (code: string) => post('/api/auth/2fa/enable', { code }),
+  twoFactorDisable: (code: string) => post('/api/auth/2fa/disable', { code }),
+  downloadReportPdf: async (ticketId: string, code?: string): Promise<string> =>
+    downloadAuthedFile(`/api/tickets/${ticketId}/report.pdf`, `rapport-reparation-${code || ticketId}.pdf`, 'application/pdf'),
+  /** Export CSV (admin ; technicien selon droits serveur) : blob web / partage natif. */
+  downloadCsv: async (kind: 'tickets' | 'users'): Promise<string> =>
+    downloadAuthedFile(`/api/export/${kind}.csv`, `smarttech-${kind}.csv`, 'text/csv'),
 };

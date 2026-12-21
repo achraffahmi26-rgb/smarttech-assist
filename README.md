@@ -43,8 +43,12 @@ rendez-vous, santé du PC), espace technicien et tableau de bord administrateur.
 | *Décisions étudiant : statuts, prochaine intervention, santé, notifications* | *Diagnostic multi-étapes : « Ça n'a pas marché » → solution suivante* |
 | ![Santé du PC dashboard](docs/screenshots/21-pc-health-dashboard.jpg) | ![Chronologie ticket](docs/screenshots/22-ticket-timeline.jpg) |
 | *Santé du PC : CPU/RAM/disque/batterie/température/Windows, source par mesure* | *Chronologie du ticket : qui a fait quoi, quand* |
-| ![Tableau de bord technicien](docs/screenshots/23-technician-dashboard.jpg) | |
-| *Décisions technicien : urgents, retards SLA, planning, charge, performance* | |
+| ![Tableau de bord technicien](docs/screenshots/23-technician-dashboard.jpg) | ![Notifications intelligentes](docs/screenshots/24-notifications.jpg) |
+| *Décisions technicien : urgents, retards SLA, planning, charge, performance* | *Notifications priorisées, non-lues, historique* |
+| ![Rendez-vous intelligents](docs/screenshots/25-appointments.jpg) | ![Devis et chat ticket](docs/screenshots/26-ticket-qr-chat.jpg) |
+| *Rendez-vous : types, disponibilités, déplacement/annulation* | *Devis explicite, chat étudiant-technicien, chronologie* |
+| ![Mode sombre](docs/screenshots/27-dark-mode.jpg) | ![Admin bureau](docs/screenshots/28-admin-desktop.jpg) |
+| *Mode sombre dérivé de la palette approuvée* | *Admin bureau : KPI, SLA, satisfaction, catégories, charge* |
 
 ## Fonctionnalités
 
@@ -142,8 +146,39 @@ rendez-vous, santé du PC), espace technicien et tableau de bord administrateur.
 - **Rapport PDF** généré côté serveur (pdfkit), accès réservé à l'étudiant
   propriétaire, au technicien assigné et à l'admin, uniquement après
   résolution.
-- Notifications in-app à chaque événement ; interface FCM documentée
-  (push réel nécessite des identifiants Firebase, non fournis).
+- **Notifications intelligentes** événementielles (ticket créé, technicien
+  assigné, devis à approuver, rendez-vous confirmé, réparation terminée /
+  PC prêt, incident collectif résolu) avec **priorité** haute/normale/basse,
+  état non-lu, historique, marquer lu (une ou toutes) et compteur. Interface
+  FCM documentée dans `docs/NOTIFICATIONS.md` (push réel nécessite des
+  identifiants Firebase, non fournis).
+- **Rendez-vous intelligents** : calendrier, disponibilités réelles du
+  technicien, types (diagnostic physique, remplacement de pièce,
+  vérification post-réparation), réservation/déplacement/annulation,
+  **double réservation refusée** (technicien et étudiant).
+- **QR par ticket** (affichage + scan caméra ou saisie du code, accès
+  autorisé uniquement), **chat étudiant-technicien** dans le ticket,
+  **analytique de satisfaction** (moyenne, distribution, par technicien),
+  **feedback base de connaissances** (« cette solution m'a aidé ») intégré
+  au classement du diagnostic, **export CSV** tickets/utilisateurs
+  (périmètre par rôle, anti-injection de formule), **recherche avancée**
+  tickets/utilisateurs/connaissances.
+- **Design system** : mode clair approuvé inchangé + **mode sombre** dérivé
+  (bleu nuit/perle/turquoise), squelettes de chargement, états
+  vide/erreur soignés, responsive téléphone/bureau, micro-interactions,
+  expériences par rôle (étudiant simple, technicien rapide, admin analytique).
+- **Multilingue FR/AR/EN** sur les chaînes cœur de l'interface (navigation,
+  accueil, statuts, notifications, rendez-vous, profil) ; le contenu long
+  reste dans la langue du serveur, RTL natif complet après redémarrage.
+- **Sécurité/qualité** : **2FA TOTP optionnelle** par utilisateur, rate
+  limiting API/auth, gestion d'erreurs centralisée, journalisation sans
+  secrets, index base de données, transactions devis/réparation, validation
+  Zod unifiée, script de **sauvegarde base** (`scripts/backup-db.sh`,
+  `docs/BACKUP.md`), cache hors-ligne web et session expirée propre.
+  Limites honnêtes : secret TOTP stocké en base sans chiffrement au repos,
+  rate-limit en mémoire par instance, caméra QR en Expo Go/web (plugin
+  configuré pour build de développement), pas de push FCM réel sans
+  identifiants, pas de déploiement production (usage local).
 - Assistance à distance : demande + consentement explicite et révocable +
   compte rendu (pas de partage d'écran intégré).
 
@@ -249,7 +284,7 @@ Ou manuellement : définissez `DATABASE_URL=mysql://…` et `JWT_SECRET` dans
 ## Tests
 
 ```bash
-cd backend && npm run typecheck && npm test   # 52 tests : priorité, diagnostic classé/multi-étapes, Gemini, OCR, incidents, santé PC, PDF, chronologie, tableaux de bord, API
+cd backend && npm run typecheck && npm test   # 70 tests : priorité, diagnostic, Gemini, OCR, incidents, santé PC, PDF, chronologie, tableaux de bord, notifications, rendez-vous, QR, satisfaction, CSV, recherche, 2FA, API
 cd mobile && npx tsc --noEmit && npx expo export --platform web
 ```
 
