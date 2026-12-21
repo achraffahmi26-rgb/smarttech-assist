@@ -11,6 +11,12 @@ devis de pièces et suivi complet des réparations.
 > de remplacement, après présentation d'un devis et accord explicite. Aucune
 > pièce n'est remplacée sans son approbation.
 
+## Vidéo de démonstration
+
+[▶ Voir la démo complète (78 secondes)](docs/demo.mp4) — parcours étudiant
+(connexion, diagnostic IA, capture d'écran OCR, ticket priorisé, devis,
+rendez-vous, santé du PC), espace technicien et tableau de bord administrateur.
+
 ## Captures d'écran
 
 | | |
