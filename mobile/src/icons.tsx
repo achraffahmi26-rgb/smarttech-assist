@@ -22,7 +22,7 @@ const MAP: Record<string, any> = {
   scan: ScanText, thermometer: Thermometer, 'user-plus': UserPlus, 'users-round': UsersRound,
 };
 
-export function Icon({ name, size = 20, color = '#0B3048', fill }: { name: string; size?: number; color?: string; fill?: string }) {
+export function Icon({ name, size = 20, color = '#0B3D2E', fill }: { name: string; size?: number; color?: string; fill?: string }) {
   const Cmp = MAP[name] || CircleHelp;
   return <Cmp size={size} color={color} strokeWidth={1.75} fill={fill || 'none'} />;
 }

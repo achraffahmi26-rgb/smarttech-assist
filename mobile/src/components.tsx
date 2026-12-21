@@ -203,7 +203,7 @@ export function Btn({ label, onPress, variant = 'primary', icon, loading, disabl
         style,
       ]}
     >
-      {loading ? <ActivityIndicator color={fg} size="small" /> : icon ? <Icon name={icon} size={18} color={fg} /> : null}
+      {loading ? <ActivityIndicator color={fg} size="small" /> : null}
       <Text style={[styles.btnText, { color: fg }]}>{label}</Text>
     </Pressable>
   );
@@ -230,7 +230,6 @@ export const Chip = ({ label, active, onPress, icon }: any) => (
     hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
     style={({ pressed }) => [styles.chip, active && styles.chipActive, pressed && { opacity: 0.8, transform: [{ scale: 0.97 }] }]}
   >
-    {icon ? <Icon name={icon} size={14} color={active ? '#fff' : colors.heading} /> : null}
     <Text style={[styles.chipText, active && { color: '#fff' }]}>{label}</Text>
   </Pressable>
 );
@@ -365,7 +364,7 @@ export function ToggleRow({ label, hint, value, onChange, disabled }: any) {
         <Text style={{ color: colors.text, fontWeight: '600' }}>{label}</Text>
         {hint ? <Text style={[styles.muted, { fontSize: 12 }]}>{hint}</Text> : null}
       </View>
-      <Switch value={!!value} onValueChange={onChange} disabled={disabled} trackColor={{ true: colors.accent, false: colors.trackOff }} />
+      <Switch value={!!value} onValueChange={onChange} disabled={disabled} trackColor={{ true: colors.accent, false: colors.trackOff }} thumbColor="#FFFFFF" />
     </View>
   );
 }
@@ -406,7 +405,6 @@ export function TicketCard({ ticket, onPress, showStudent }: any) {
 export function FreeBanner() {
   return (
     <View style={[styles.freeBanner, { backgroundColor: colors.freeBannerBg, borderColor: 'transparent', borderRadius: 18, padding: 16 }]}>
-      <Icon name="check" size={18} color={colors.teal} />
       <Text style={{ flex: 1, color: colors.heading, fontSize: 14, lineHeight: 20 }}>
         Support et main-d’œuvre <Text style={{ fontWeight: '800' }}>gratuits</Text> — vous ne payez que la pièce, après votre accord.
       </Text>
@@ -497,7 +495,7 @@ export function TicketQrView({ payload, code }: { payload: string; code?: string
     <View style={{ alignItems: 'center', gap: 10 }}>
       {/* Fond blanc toujours : un QR doit rester scannable, même en mode sombre. */}
       <View style={{ backgroundColor: '#fff', padding: 14, borderRadius: 16, borderWidth: 1, borderColor: colors.cardBorder }}>
-        <QRCode value={payload} size={168} color="#0B3048" backgroundColor="#fff" />
+        <QRCode value={payload} size={168} color="#0B3D2E" backgroundColor="#fff" />
       </View>
       {code ? <Text selectable style={{ fontWeight: '800', color: colors.heading, fontSize: 16, letterSpacing: 0.5 }}>{code}</Text> : null}
       <Text selectable style={[styles.muted, { fontSize: 12, textAlign: 'center' }]}>{payload}</Text>
@@ -602,7 +600,7 @@ export function TicketCodeOpener({ nav }: { nav: Nav }) {
             </Text>
             {open.isPending ? <Text style={{ color: '#fff', marginTop: 8 }}>Ouverture du ticket…</Text> : null}
             {open.isError ? (
-              <Text style={{ color: '#FCA5A5', marginTop: 8, textAlign: 'center' }}>{String((open.error as any)?.message || '')}</Text>
+              <Text style={{ color: colors.errorText, marginTop: 8, textAlign: 'center' }}>{String((open.error as any)?.message || '')}</Text>
             ) : null}
           </View>
           <View style={{ position: 'absolute', bottom: 40, left: 20, right: 20 }}>
@@ -830,24 +828,24 @@ function buildStyles(c: Palette) {
   const dark = c === darkColors;
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: c.bg },
-    content: { padding: 20, paddingTop: 20, width: '100%', alignSelf: 'center' },
-    contentWide: { maxWidth: 1100, padding: 28 },
+    content: { padding: 22, paddingTop: 24, width: '100%', alignSelf: 'center' },
+    contentWide: { maxWidth: 1040, padding: 36 },
     headerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
     backBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6 },
     backText: { color: c.heading, fontWeight: '700' },
-    h1: { fontSize: 26, fontWeight: '800', color: c.heading, marginBottom: 4 },
+    h1: { fontSize: 28, letterSpacing: -0.4, fontWeight: '800', color: c.heading, marginBottom: 4 },
     h2: { fontSize: 18, fontWeight: '800', color: c.heading },
-    subtitle: { color: c.muted, marginBottom: 16, fontSize: 15 },
+    subtitle: { color: c.muted, marginBottom: 22, fontSize: 15, lineHeight: 22 },
     muted: { color: c.muted, fontSize: 14, lineHeight: 20 },
     label: { color: c.text, fontWeight: '700', marginBottom: 6, fontSize: 14 },
-    input: { backgroundColor: c.card, borderWidth: 1, borderColor: c.border, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: c.text },
+    input: { backgroundColor: c.card, borderWidth: 1, borderColor: c.border, borderRadius: 16, paddingHorizontal: 16, paddingVertical: 14, fontSize: 15, color: c.text },
     card: {
-      backgroundColor: c.card, borderRadius: radius, padding: 18, borderWidth: 1, borderColor: c.cardBorder,
-      shadowColor: '#0B3048', shadowOpacity: dark ? 0.25 : 0.05, shadowRadius: 6,
+      backgroundColor: c.card, borderRadius: radius, padding: 20, borderWidth: 1, borderColor: c.cardBorder,
+      shadowColor: '#0B3D2E', shadowOpacity: dark ? 0.25 : 0.05, shadowRadius: 12,
       shadowOffset: { width: 0, height: 2 }, elevation: 1,
     },
     cardTitle: { fontSize: 16, fontWeight: '700', color: c.text, marginVertical: 6 },
-    btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 14, paddingVertical: 13, paddingHorizontal: 16 },
+    btn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: 999, paddingVertical: 14, paddingHorizontal: 20, minHeight: 48 },
     btnGhost: { borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
     btnText: { fontWeight: '700', fontSize: 15 },
     chip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 999, backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
@@ -856,11 +854,11 @@ function buildStyles(c: Palette) {
     badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
     badgeText: { fontSize: 11, fontWeight: '800', letterSpacing: 0.4 },
     badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 10 },
-    sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 20, marginBottom: 12 },
+    sectionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 28, marginBottom: 14 },
     center: { alignItems: 'center', justifyContent: 'center', gap: 10, paddingVertical: 28 },
     emptyTitle: { fontSize: 16, fontWeight: '700', color: c.text },
     errorBox: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: c.redSoft, borderWidth: 1, borderColor: c.errorBorder, borderRadius: 12, padding: 12, marginBottom: 12 },
-    modalWrap: { flex: 1, backgroundColor: 'rgba(11,42,74,0.5)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+    modalWrap: { flex: 1, backgroundColor: 'rgba(6,35,26,0.5)', alignItems: 'center', justifyContent: 'center', padding: 20 },
     modalCard: { backgroundColor: c.card, borderRadius: 20, padding: 20, width: '100%', maxWidth: 440 },
     stepDot: { width: 44, height: 44, borderRadius: 12, backgroundColor: c.slateSoft, alignItems: 'center', justifyContent: 'center' },
     toggleRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.border },

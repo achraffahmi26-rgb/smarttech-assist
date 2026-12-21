@@ -94,7 +94,7 @@ function Shell() {
             </View>
             <View>
               <Text style={{ color: '#fff', fontWeight: '800', fontSize: 16, fontFamily: font.bold }}>SmartTech Assist</Text>
-              <Text style={{ color: '#9FB6C9', fontSize: 12 }}>Support PC · EMSI</Text>
+              <Text style={{ color: '#A9D3BC', fontSize: 12 }}>Support PC · EMSI</Text>
             </View>
           </View>
           {tabs.map((t) => {
@@ -102,21 +102,21 @@ function Shell() {
             return (
               <Pressable key={t.key} onPress={() => nav.setTab(t.key)}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, paddingHorizontal: 12, borderRadius: 10, backgroundColor: active ? 'rgba(255,255,255,0.12)' : 'transparent' }}>
-                <Icon name={t.icon} size={20} color={active ? '#7FD1D9' : '#C9D6E2'} />
-                <Text style={{ color: active ? '#fff' : '#C9D6E2', fontWeight: active ? '700' : '500', fontSize: 15 }}>{translate(language, t.labelKey)}</Text>
+                <Icon name={t.icon} size={20} color={active ? '#FF5CA8' : '#CDE8D8'} />
+                <Text style={{ color: active ? '#FFFFFF' : '#CDE8D8', fontWeight: active ? '700' : '500', fontSize: 15 }}>{translate(language, t.labelKey)}</Text>
               </Pressable>
             );
           })}
           <View style={{ flex: 1 }} />
           <Pressable onPress={() => nav.go('notifications')} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 11, paddingHorizontal: 12 }}>
-            <Icon name="bell" size={20} color="#C9D6E2" />
-            <Text style={{ color: '#C9D6E2', fontSize: 15 }}>{translate(language, 'notifications')}</Text>
+            <Icon name="bell" size={20} color="#CDE8D8" />
+            <Text style={{ color: '#CDE8D8', fontSize: 15 }}>{translate(language, 'notifications')}</Text>
           </Pressable>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.15)', paddingTop: 16, marginTop: 8 }}>
             <Avatar user={user} size={38} />
             <View style={{ flex: 1 }}>
               <Text style={{ color: '#fff', fontWeight: '700' }} numberOfLines={1}>{fullName(user)}</Text>
-              <Text style={{ color: '#9FB6C9', fontSize: 12 }} numberOfLines={1}>{user.email}</Text>
+              <Text style={{ color: '#A9D3BC', fontSize: 12 }} numberOfLines={1}>{user.email}</Text>
             </View>
           </View>
         </View>

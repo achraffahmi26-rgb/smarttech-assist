@@ -19,36 +19,47 @@ rendez-vous, santé du PC), espace technicien et tableau de bord administrateur.
 
 ## Captures d'écran
 
+Design approuvé : vert profond `#0B3D2E`, rose vif `#D81B6A`, fond pâle
+`#EEF6F1` — interface épurée, boutons pilule, beaucoup d'espace.
+
+### Étudiant
+
 | | |
 |---|---|
-| ![Connexion](docs/screenshots/01-login.jpg) | ![Accueil étudiant](docs/screenshots/02-student-home.jpg) |
-| *Connexion et comptes de démonstration* | *Accueil étudiant : recherche, diagnostic IA, accès rapides* |
-| ![Mes tickets](docs/screenshots/03-student-tickets.jpg) | ![Détail ticket](docs/screenshots/04-ticket-detail.jpg) |
-| *Mes tickets avec statuts clairs* | *Détail : prochaine étape, priorité expliquée, messages* |
-| ![Assistant IA](docs/screenshots/05-ai-diagnosis.jpg) | ![Devis pièce](docs/screenshots/13-quote-approval.jpg) |
-| *Diagnostic IA : étapes validées, questions guidées* | *Devis pièce : main-d'œuvre 0 MAD, accord explicite* |
-| ![Rendez-vous](docs/screenshots/06-appointments.jpg) | ![Centre d'aide](docs/screenshots/07-help-center.jpg) |
-| *Rendez-vous : créneaux disponibles* | *Centre d'aide : articles validés et FAQ* |
-| ![Profil étudiant](docs/screenshots/08-student-profile.jpg) | ![Tableau de bord technicien](docs/screenshots/09-technician-dashboard.jpg) |
-| *Profil, Mon PC, préférences* | *Espace technicien : urgences et retards* |
-| ![File technicien](docs/screenshots/10-technician-queue.jpg) | ![Vue d'ensemble admin](docs/screenshots/11-admin-dashboard.jpg) |
-| *File triée par priorité et délai SLA* | *Admin : KPI, statuts, volume, charge* |
-| ![Incidents similaires](docs/screenshots/12-admin-incidents.jpg) | ![Diagnostic par capture](docs/screenshots/14-screenshot-diagnosis.jpg) |
-| *Incidents similaires regroupés* | *Diagnostic par capture : texte lu par OCR, source validée* |
-| ![Moi aussi](docs/screenshots/15-incident-moi-aussi.jpg) | ![Santé du PC](docs/screenshots/16-pc-health.jpg) |
-| *« Moi aussi, je suis concerné » sans ticket en double* | *Santé du PC : score, tendance, source des mesures* |
-| ![Rapport PDF](docs/screenshots/17-pdf-report.jpg) | ![Aperçu PDF](docs/screenshots/18-pdf-report-preview.jpg) |
-| *Ticket résolu : téléchargement du rapport PDF* | *Rapport de réparation PDF (main-d'œuvre 0 MAD)* |
-| ![Tableau de bord étudiant](docs/screenshots/19-student-dashboard.jpg) | ![Diagnostic classé](docs/screenshots/20-diagnostic-ranked.jpg) |
-| *Décisions étudiant : statuts, prochaine intervention, santé, notifications* | *Diagnostic multi-étapes : « Ça n'a pas marché » → solution suivante* |
-| ![Santé du PC dashboard](docs/screenshots/21-pc-health-dashboard.jpg) | ![Chronologie ticket](docs/screenshots/22-ticket-timeline.jpg) |
-| *Santé du PC : CPU/RAM/disque/batterie/température/Windows, source par mesure* | *Chronologie du ticket : qui a fait quoi, quand* |
-| ![Tableau de bord technicien](docs/screenshots/23-technician-dashboard.jpg) | ![Notifications intelligentes](docs/screenshots/24-notifications.jpg) |
-| *Décisions technicien : urgents, retards SLA, planning, charge, performance* | *Notifications priorisées, non-lues, historique* |
-| ![Rendez-vous intelligents](docs/screenshots/25-appointments.jpg) | ![Devis et chat ticket](docs/screenshots/26-ticket-qr-chat.jpg) |
-| *Rendez-vous : types, disponibilités, déplacement/annulation* | *Devis explicite, chat étudiant-technicien, chronologie* |
-| ![Mode sombre](docs/screenshots/27-dark-mode.jpg) | ![Admin bureau](docs/screenshots/28-admin-desktop.jpg) |
-| *Mode sombre dérivé de la palette approuvée* | *Admin bureau : KPI, SLA, satisfaction, catégories, charge* |
+| ![Accueil étudiant](docs/screenshots/student/01-home.png) | ![Diagnostic IA](docs/screenshots/student/02-diagnostic.png) |
+| *Accueil : recherche, diagnostic IA, accès rapides* | *Diagnostic IA guidé, solutions classées* |
+| ![Mes tickets](docs/screenshots/student/03-tickets.png) | ![Détail ticket](docs/screenshots/student/04-ticket-detail.png) |
+| *Mes tickets avec statuts clairs* | *Détail : prochaine étape, priorité expliquée* |
+| ![Devis et chat](docs/screenshots/student/05-ticket-quote-chat.png) | ![Santé du PC](docs/screenshots/student/06-pc-health.png) |
+| *Devis pièce (main-d'œuvre 0 MAD), accord explicite, chat* | *Santé du PC : score et mesures* |
+| ![Rendez-vous](docs/screenshots/student/07-appointments.png) | ![Profil étudiant](docs/screenshots/student/08-profile.png) |
+| *Rendez-vous : créneaux disponibles* | *Profil, Mon PC, préférences* |
+| ![Mode sombre](docs/screenshots/student/09-dark-home.png) | |
+| *Accueil en mode sombre* | |
+
+### Technicien
+
+| | |
+|---|---|
+| ![Tableau de bord technicien](docs/screenshots/technician/01-dashboard.png) | ![File technicien](docs/screenshots/technician/02-queue.png) |
+| *Urgences, retards SLA, charge* | *File triée par priorité et délai SLA* |
+| ![Détail ticket technicien](docs/screenshots/technician/03-ticket-detail.png) | ![Devis et chat technicien](docs/screenshots/technician/04-ticket-quote-chat.png) |
+| *Traitement du ticket, chronologie* | *Envoi du devis pièce et chat avec l'étudiant* |
+| ![Planning technicien](docs/screenshots/technician/05-planning.png) | ![Base de connaissances](docs/screenshots/technician/06-knowledge.png) |
+| *Planning des rendez-vous* | *Base de connaissances validée* |
+| ![Profil technicien](docs/screenshots/technician/07-profile.png) | |
+| *Profil et performance* | |
+
+### Administrateur
+
+| | |
+|---|---|
+| ![Tableau de bord admin](docs/screenshots/admin/01-dashboard.png) | ![Statistiques admin](docs/screenshots/admin/02-stats.png) |
+| *Vue d'ensemble : KPI et activité* | *Statistiques : SLA, satisfaction, catégories* |
+| ![Tickets admin](docs/screenshots/admin/03-tickets.png) | ![Utilisateurs admin](docs/screenshots/admin/04-users.png) |
+| *Supervision des tickets* | *Gestion des utilisateurs et rôles* |
+| ![Incidents admin](docs/screenshots/admin/05-incidents.png) | ![Réglages admin](docs/screenshots/admin/06-settings.png) |
+| *Incidents similaires regroupés* | *Réglages de la plateforme* |
 
 ## Fonctionnalités
 

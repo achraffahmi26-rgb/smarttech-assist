@@ -279,7 +279,7 @@ export function HomeScreen({ nav }: { nav: Nav }) {
           Décrivez le problème, l’IA vous guide étape par étape avant de déranger un technicien.
         </Text>
         <Pressable onPress={() => nav.setTab('ai')} style={({ pressed }) => [{ backgroundColor: colors.pearl, borderRadius: 14, paddingVertical: 15, alignItems: 'center' }, pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] }]}>
-          <Text style={{ color: '#0B3048', fontWeight: '800', fontSize: 15 }}>{tr('startDiagnosis')}</Text>
+          <Text style={{ color: '#C2185B', fontWeight: '800', fontSize: 15 }}>{tr('startDiagnosis')}</Text>
         </Pressable>
       </View>
 
