@@ -14,7 +14,7 @@ import { Icon } from './src/icons';
 import { Avatar, Nav, fullName } from './src/components';
 import {
   AiScreen, AppointmentsScreen, ArticleScreen, AuthScreen, CreateTicketScreen, HelpScreen,
-  HomeScreen, MyPcScreen, NotificationsScreen, ProfileScreen, StudentIncidentsScreen, TicketDetailScreen, TicketsScreen,
+  HomeScreen, MyPcScreen, NotificationsScreen, ProfileScreen, ScanVerifyScreen, StudentIncidentsScreen, TicketDetailScreen, TicketsScreen,
 } from './src/screens';
 import {
   AdminDashboard, AdminSettings, AdminUsers, IncidentsScreen, KnowledgeScreen, TechDashboard, TechTickets,
@@ -28,27 +28,23 @@ function tabsFor(role: string): TabDef[] {
   if (role === 'TECHNICIAN') return [
     { key: 'dashboard', labelKey: 'dashboard', icon: 'dashboard', render: (n) => <TechDashboard nav={n} /> },
     { key: 'tickets', labelKey: 'tickets', icon: 'ticket', render: (n) => <TechTickets nav={n} /> },
-    { key: 'planning', labelKey: 'planning', icon: 'calendar', render: (n) => <AppointmentsScreen nav={n} /> },
-    { key: 'knowledge', labelKey: 'knowledge', icon: 'book', render: (n) => <KnowledgeScreen nav={n} /> },
     { key: 'profile', labelKey: 'profile', icon: 'user', render: (n) => <ProfileScreen nav={n} /> },
   ];
   if (role === 'ADMIN') return [
     { key: 'dashboard', labelKey: 'overview', icon: 'dashboard', render: (n) => <AdminDashboard nav={n} /> },
     { key: 'tickets', labelKey: 'tickets', icon: 'ticket', render: (n) => <TechTickets nav={n} /> },
-    { key: 'users', labelKey: 'users', icon: 'users', render: (n) => <AdminUsers nav={n} /> },
-    { key: 'incidents', labelKey: 'incidents', icon: 'layers', render: (n) => <IncidentsScreen nav={n} /> },
-    { key: 'settings', labelKey: 'settings', icon: 'settings', render: (n) => <AdminSettings nav={n} /> },
+    { key: 'profile', labelKey: 'profile', icon: 'user', render: (n) => <ProfileScreen nav={n} /> },
   ];
   return [
     { key: 'home', labelKey: 'home', icon: 'home', render: (n) => <HomeScreen nav={n} /> },
     { key: 'tickets', labelKey: 'tickets', icon: 'ticket', render: (n) => <TicketsScreen nav={n} /> },
-    { key: 'ai', labelKey: 'ai', icon: 'sparkles', raised: true, render: (n) => <AiScreen nav={n} /> },
     { key: 'profile', labelKey: 'profile', icon: 'user', render: (n) => <ProfileScreen nav={n} /> },
   ];
 }
 
 const STACK: Record<string, (nav: Nav, params: any) => React.ReactNode> = {
   ticket: (n, p) => <TicketDetailScreen nav={n} params={p} />,
+  scanVerify: (n, p) => <ScanVerifyScreen nav={n} params={p} />,
   createTicket: (n) => <CreateTicketScreen nav={n} />,
   appointments: (n) => <AppointmentsScreen nav={n} />,
   help: (n, p) => <HelpScreen nav={n} params={p} />,
@@ -57,6 +53,10 @@ const STACK: Record<string, (nav: Nav, params: any) => React.ReactNode> = {
   notifications: (n) => <NotificationsScreen nav={n} />,
   knowledge: (n) => <KnowledgeScreen nav={n} />,
   incidents: (n) => <StudentIncidentsScreen nav={n} />,
+  ai: (n) => <AiScreen nav={n} />,
+  users: (n) => <AdminUsers nav={n} />,
+  adminIncidents: (n) => <IncidentsScreen nav={n} />,
+  settings: (n) => <AdminSettings nav={n} />,
 };
 
 function Shell() {

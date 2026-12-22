@@ -5,7 +5,7 @@ import { requireAuth, requireRole } from "../auth";
 import { addHistory, asyncHandler, notify, paramId, parseBody, presentTicketDetail, slugify } from "../helpers";
 import {
   diagnose, findDiagnosisQuestion, insertGeminiSolution, kindForClassification,
-  type DiagnosisOutcome,
+  significantWords, type DiagnosisOutcome,
 } from "../diagnosis";
 import {
   articleFromStored, createDiagnosisSession, EMPTY_FEEDBACK_STATS,
@@ -16,8 +16,8 @@ import {
 } from "../diagnosisSessions";
 import { enhanceWithGemini } from "../gemini";
 import {
-  detectIncidentCandidates, ensureIncidentGroups, incidentGroupInclude,
-  notifyIncidentStudents, presentIncidentGroup,
+  affectedStudentIds, detectIncidentCandidates, ensureIncidentGroups,
+  incidentGroupInclude, notifyIncidentStudents, presentIncidentGroup,
 } from "../incidents";
 import { createTicket, ticketInclude } from "../ticketHelpers";
 
@@ -181,6 +181,79 @@ function diagnosisPayload(
   };
 }
 
+/**
+ * Chatbot routing, from real data only:
+ * - "recurring": several students already reported the same problem
+ *   (similar tickets in the last 30 days, or a collective incident group)
+ *   -> the validated article is presented as the common solution, with the
+ *   real affected-student count and a "moi aussi" join when a group exists.
+ * - "easy": a validated FACILE software/connectivity article matched
+ *   -> numbered steps directly in chat, no ticket needed if it works.
+ * - "ticket": hardware, uncertain, or no validated article
+ *   -> one tap creates the ticket from the conversation (escalate).
+ */
+async function chatbotRouting(problem: string, outcome: DiagnosisOutcome, studentId: number) {
+  const since = new Date(Date.now() - 30 * 24 * 3600_000);
+  const words = new Set(significantWords(problem));
+  const recent = await prisma.ticket.findMany({
+    where: {
+      classification: outcome.classification,
+      status: { not: "ANNULE" },
+      createdAt: { gte: since },
+    },
+    select: { id: true, studentId: true, title: true, description: true },
+  });
+  const similar = recent.filter((t) =>
+    significantWords(`${t.title} ${t.description}`).some((w) => words.has(w)),
+  );
+  const similarStudents = new Set(similar.map((t) => t.studentId)).size;
+
+  await ensureIncidentGroups().catch(() => null);
+  const groups = await prisma.incidentGroup.findMany({
+    where: { status: { in: ["PROPOSED", "VALIDATED"] } },
+    include: incidentGroupInclude,
+  });
+  const kind = kindForClassification(outcome.classification);
+  const group = groups
+    .filter((g) => g.category?.kind === kind)
+    .map((g) => {
+      // Squashed title so "Wi-Fi" in a title matches "wifi" in the problem.
+      const squashed = g.title.toLowerCase().normalize("NFD")
+        .replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]/g, "");
+      return {
+        g,
+        overlap: [...words].filter((w) => squashed.includes(w)).length,
+        affected: affectedStudentIds(g).length,
+      };
+    })
+    .filter((x) => x.overlap > 0)
+    .sort((a, b) => b.affected - a.affected)[0];
+
+  const affectedCount = Math.max(similarStudents, group?.affected ?? 0);
+  const recurring = affectedCount >= 2 && !!outcome.article;
+  const easy =
+    !recurring &&
+    !!outcome.article &&
+    outcome.article.difficulty === "FACILE" &&
+    outcome.classification !== "MATERIEL";
+  return {
+    mode: recurring ? "recurring" : easy ? "easy" : "ticket",
+    similarTickets: similar.length,
+    similarStudents,
+    affectedCount,
+    commonSolutionTitle: recurring ? outcome.article!.title : null,
+    incident: group
+      ? {
+          id: group.g.id,
+          title: group.g.title,
+          affectedCount: group.affected,
+          joinedByMe: group.g.members.some((m) => m.studentId === studentId),
+          hasTicketInGroup: group.g.tickets.some((t) => t.ticket.studentId === studentId),
+        }
+      : null,
+  };
+}
+
 knowledgeRouter.post(
   "/ai/diagnosis",
   requireAuth,
@@ -210,9 +283,11 @@ knowledgeRouter.post(
       problem: body.problem,
       outcome,
     });
-    res.status(201).json(
-      diagnosisPayload(outcome, session, steps, enhancement ? "gemini" : "rules"),
-    );
+    const chatbot = await chatbotRouting(body.problem, outcome, req.user!.id);
+    res.status(201).json({
+      ...diagnosisPayload(outcome, session, steps, enhancement ? "gemini" : "rules"),
+      chatbot,
+    });
   }),
 );
 

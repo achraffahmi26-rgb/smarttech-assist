@@ -8,7 +8,7 @@ import { Icon } from './icons';
 import {
   Avatar, Badge, Btn, Card, Chip, Confirm, CsvExportButtons, Empty, ErrorBox, Field,
   GlobalSearch, Loading, Nav, PriorityBadge, Screen, SectionTitle, Stars, StatusBadge,
-  SuccessBox, TicketCard, ToggleRow, fmtDate, fullName, helpfulRateLabel, timeAgo,
+  SuccessBox, TicketCard, TicketCodeOpener, ToggleRow, fmtDate, fullName, helpfulRateLabel, timeAgo,
   statusMeta, styles, useWide,
 } from './components';
 import { useT } from './i18n';
@@ -194,58 +194,47 @@ export function TechDashboard({ nav }: { nav: Nav }) {
   );
 
   return (
-    <Screen title={`Bonjour, ${user.firstName}`} subtitle="Décisions du jour : urgents et retards SLA d’abord, puis planning et charge.">
+    <Screen title={`Bonjour, ${user.firstName}`} subtitle="Ce qui demande votre attention maintenant.">
       {dashQ.isError ? <ErrorBox error={dashQ.error} retry={() => dashQ.refetch()} /> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-        <PerfCard label="Tickets urgents" value={String(urgent.length)} />
-        <PerfCard label="En retard (SLA)" value={String(overdue.length)} />
-        <PerfCard label="Rendez-vous aujourd’hui" value={String(planning.length)} />
-        <PerfCard label="Mes tickets ouverts" value={String(mineOpen.length)} />
+        <PerfCard label="Demandes urgentes" value={String(urgent.length)} />
+        <PerfCard label="En retard" value={String(overdue.length)} />
       </View>
-
-      {ticketSection('⚠ Urgents', urgent, 'Rien d’urgent', 'Aucun ticket urgent pour le moment. Beau travail.')}
-      {ticketSection('⏰ En retard (SLA dépassé)', overdue, 'Aucun retard', 'Aucun ticket ne dépasse son délai SLA.')}
-
-      <SectionTitle action={<Pressable onPress={() => nav.go('appointments')}><Text style={{ color: colors.accent, fontWeight: '700' }}>Tous les RDV →</Text></Pressable>}>
-        Planning du jour ({planning.length})
-      </SectionTitle>
-      {apptsQ.isLoading && !planning.length ? <Loading />
-        : planning.length === 0 ? <Empty icon="calendar" title="Aucun rendez-vous aujourd’hui" text="Votre journée est libre pour la file de tickets." />
-        : (
+      <View style={{ marginTop: 16 }}>
+        <Text style={{ fontSize: 20, fontWeight: '800', color: colors.heading, marginBottom: 4 }}>Un étudiant est devant vous ?</Text>
+        <Text style={[styles.muted, { marginBottom: 12 }]}>Scannez le QR de sa demande pour vérifier que c’est la bonne, puis agissez.</Text>
+        <TicketCodeOpener nav={nav} verify />
+        <Btn label="Ouvrir la file des demandes" variant="ghost" onPress={() => nav.setTab('tickets')} />
+      </View>
+      {urgent.length > 0 ? ticketSection('À traiter en premier', urgent, '', '') : null}
+      {planning.length > 0 ? (
+        <>
+          <SectionTitle>Rendez-vous aujourd’hui ({planning.length})</SectionTitle>
           <Card>
             {planning.map((a: any, i: number) => (
               <Pressable key={a.id || i} onPress={() => (a.ticket?.id || a.ticketId ? nav.go('ticket', { id: a.ticket?.id || a.ticketId }) : nav.go('appointments'))}
-                style={{ flexDirection: 'row', gap: 12, paddingVertical: 10, borderBottomWidth: i < planning.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
+                style={{ flexDirection: 'row', gap: 12, paddingVertical: 12, minHeight: 48, borderBottomWidth: i < planning.length - 1 ? 1 : 0, borderBottomColor: colors.border }}>
                 <Icon name="calendar" size={20} color={colors.teal} />
                 <View style={{ flex: 1 }}>
-                  <Text style={{ color: colors.text, fontWeight: '700' }}>
-                    {fmtDate(a.startsAt || a.startAt || a.date)}{a.endsAt ? ` → ${fmtDate(a.endsAt)}` : ''}
-                  </Text>
+                  <Text style={{ color: colors.text, fontWeight: '700' }}>{fmtDate(a.startsAt || a.startAt || a.date)}</Text>
                   <Text style={[styles.muted, { fontSize: 13, marginTop: 2 }]}>
-                    {[a.student ? fullName(a.student) : null,
-                      a.ticket?.code ? `Ticket ${a.ticket.code}` : a.ticket?.title,
-                      a.location].filter(Boolean).join(' · ') || 'Intervention'}
+                    {[a.student ? fullName(a.student) : null, a.ticket?.title, a.location].filter(Boolean).join(' · ') || 'Intervention'}
                   </Text>
                 </View>
                 <Icon name="chevron-right" size={18} color={colors.muted} />
               </Pressable>
             ))}
           </Card>
-        )}
-
-      <SectionTitle>Ma charge de travail</SectionTitle>
-      <Card><Bars items={workloadItems} /></Card>
-
-      <SectionTitle>Ma performance</SectionTitle>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-        <PerfCard label="Tickets résolus (perso)" value={resolvedCount != null ? String(resolvedCount) : '—'} />
-        <PerfCard label="Résolution moyenne" value={fmtHours(avgHours)} hint={avgHours == null ? 'Pas encore de ticket résolu' : undefined} />
-        <PerfCard label="Satisfaction /5"
-          value={satisfaction != null ? satisfaction.toFixed(1) : '—'}
-          hint={feedbackCount ? `${feedbackCount} avis étudiant(s)` : 'Pas encore d’avis'} />
-      </View>
-      <SectionTitle>Exports</SectionTitle>
-      <Card><CsvExportButtons kinds={['tickets']} /></Card>
+        </>
+      ) : null}
+      <SectionTitle>Plus</SectionTitle>
+      <Card>
+        <View style={{ gap: 10 }}>
+          <Btn label="Mon planning" variant="ghost" icon="calendar" onPress={() => nav.go('appointments')} />
+          <Btn label="Base de connaissances" variant="ghost" icon="book" onPress={() => nav.go('knowledge')} />
+          <CsvExportButtons kinds={['tickets']} />
+        </View>
+      </Card>
     </Screen>
   );
 }
@@ -298,6 +287,10 @@ export function TechTickets({ nav }: { nav: Nav }) {
   const wide = useWide();
   const q = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
   const claim = useMutation({ mutationFn: (id: string) => api.claim(id), onSuccess: () => qc.invalidateQueries({ queryKey: ['tickets'] }) });
+  const [assignFor, setAssignFor] = useState<string | null>(null);
+  const techsQ = useQuery({ queryKey: ['technicians'], queryFn: () => api.technicians(), enabled: user.role === 'ADMIN' });
+  const assign = useMutation({ mutationFn: (v: any) => api.assign(v.id, v.techId),
+    onSuccess: () => { setAssignFor(null); qc.invalidateQueries({ queryKey: ['tickets'] }); } });
   const all = asArray(q.data).sort((a: any, b: any) => Number(b.priorityScore || 0) - Number(a.priorityScore || 0));
   const matchKey = (key: string) => (t: any) =>
     key === 'all' ? true
@@ -323,12 +316,34 @@ export function TechTickets({ nav }: { nav: Nav }) {
               <Btn label="Prendre ce ticket" icon="check" variant="accent" loading={claim.isPending}
                 onPress={() => claim.mutate(t.id)} style={{ marginTop: -6, marginBottom: 14 }} />
             )}
+            {user.role === 'ADMIN' && (
+              <View style={{ marginTop: -6, marginBottom: 14 }}>
+                <Btn label={t.technician ? `Technicien : ${fullName(t.technician)} — changer` : 'Assigner un technicien'}
+                  icon="users" variant={t.technician ? 'ghost' : 'accent'}
+                  onPress={() => setAssignFor(assignFor === t.id ? null : t.id)} />
+                {assignFor === t.id && (
+                  <Card style={{ marginTop: 10 }}>
+                    <Text style={styles.label}>Choisir le technicien pour {fullName(t.student)}</Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      {asArray(techsQ.data).map((tech: any) => (
+                        <Chip key={tech.id} label={`${fullName(tech)}${tech.isAvailable === false ? ' (indisponible)' : ''}`}
+                          active={t.technician?.id === tech.id}
+                          onPress={() => assign.mutate({ id: t.id, techId: tech.id })} />
+                      ))}
+                    </View>
+                    {assign.isError ? <ErrorBox error={assign.error} /> : null}
+                  </Card>
+                )}
+              </View>
+            )}
           </View>
         ))}
     </View>
   );
   return (
-    <Screen title="File technicien" subtitle="Triée par priorité et délai SLA">
+    <Screen title={user.role === 'ADMIN' ? 'Demandes' : 'File technicien'}
+      subtitle={user.role === 'ADMIN' ? 'Voir les demandes et assigner un technicien à chaque étudiant.' : 'Triée par priorité et délai SLA'}>
+      {user.role === 'ADMIN' ? <View style={{ marginBottom: 14 }}><CsvExportButtons kinds={['tickets']} /></View> : null}
       {wide ? (
         <View style={{ flexDirection: 'row', gap: 16, alignItems: 'flex-start' }}>
           {queue}
@@ -498,123 +513,62 @@ function SatisfactionSection({ tickets }: { tickets: any[] }) {
 
 /* ---------------- ADMIN ---------------- */
 export function AdminDashboard({ nav }: { nav: Nav }) {
-  const dashQ = useQuery({ queryKey: ['dashboard'], queryFn: () => api.dashboard() });
   const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
-  const techsQ = useQuery({ queryKey: ['technicians'], queryFn: () => api.technicians() });
-  const incidentsQ = useQuery({ queryKey: ['incidents'], queryFn: () => api.incidents() });
+  const usersQ = useQuery({ queryKey: ['admin-users'], queryFn: () => api.adminUsers() });
   const tickets = asArray(ticketsQ.data);
-  const d: any = dashQ.data || {};
-  const byCat = useMemo(() => {
-    const fromDash = pickList(d, ['ticketsByCategory', 'byCategory', 'categories', 'categoryCounts']);
-    if (fromDash.length) {
-      return fromDash.map((c: any) => ({
-        label: String(c.label || c.name || c.category?.name || c.categoryName || c.category || 'Autre'),
-        value: Number(c.value ?? c.count ?? c.total ?? 0),
-      })).filter((c: any) => Number.isFinite(c.value)).sort((a: any, b: any) => b.value - a.value);
-    }
-    if (d.categoryCounts && typeof d.categoryCounts === 'object') {
-      return Object.entries(d.categoryCounts)
-        .map(([label, value]) => ({ label, value: Number(value) }))
-        .filter((c) => Number.isFinite(c.value)).sort((a, b) => b.value - a.value);
-    }
-    const m: Record<string, number> = {};
-    tickets.forEach((t: any) => { const k = t.category?.name || 'Autre'; m[k] = (m[k] || 0) + 1; });
-    return Object.entries(m).map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value);
-  }, [tickets, dashQ.data]);
-  const volume = useMemo(() => {
-    const days = [...Array(7)].map((_, i) => { const dt = new Date(); dt.setDate(dt.getDate() - (6 - i)); return dt; });
-    return days.map((dt) => ({
-      label: dt.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric' }),
-      value: tickets.filter((t: any) => new Date(t.createdAt).toDateString() === dt.toDateString()).length,
-      color: colors.blue,
-    }));
-  }, [tickets]);
-  // KPI admin : agrégats plats ou imbriqués (kpis/stats/sla/satisfaction),
-  // « — » quand la donnée est absente, jamais un 0 inventé.
-  const nested = [d, d.kpis, d.stats, d.summary].filter(Boolean);
-  const kpiNum = (keys: string[]) => {
-    for (const src of nested) { const v = pickNum(src, keys); if (v != null) return v; }
-    return null;
-  };
-  const slaRate = kpiNum(['slaRate', 'slaCompliance', 'slaComplianceRate']) ?? pickNum(d.sla, ['rate', 'compliance', 'respectedPercent', 'percent']);
-  const slaBreaches = kpiNum(['slaBreaches', 'overdueTickets', 'overdueCount'])
-    ?? pickNum(d.sla, ['breaches', 'breached', 'overdue'])
-    ?? (ticketsQ.data ? tickets.filter((t: any) => t.isOverdue && !isClosedTicket(t)).length : null);
-  const satisfaction = kpiNum(['satisfaction', 'avgSatisfaction', 'satisfactionAvg', 'averageRating'])
-    ?? pickNum(d.satisfaction, ['average', 'avg', 'value']);
-  const feedbackCount = kpiNum(['feedbackCount', 'ratingsCount']) ?? pickNum(d.satisfaction, ['count', 'feedbackCount']);
-  const fmtKpi = (v: number | null, suffix = '') =>
-    v == null ? '—' : `${Number.isInteger(v) ? v : v.toFixed(1)}${suffix}`;
-  const kpis = [
-    { label: 'Tickets ouverts', value: fmtKpi(kpiNum(['openTickets', 'openCount']) ?? (ticketsQ.data ? tickets.filter((t: any) => !isClosedTicket(t)).length : null)) },
-    { label: 'SLA respecté', value: fmtKpi(slaRate, ' %') },
-    { label: 'Dépassements SLA', value: fmtKpi(slaBreaches) },
-    { label: 'Satisfaction /5', value: fmtKpi(satisfaction), hint: feedbackCount ? `${feedbackCount} avis` : undefined },
-    { label: 'Résolution moy.', value: fmtHours(kpiNum(['avgResolutionHours', 'averageResolutionHours'])) },
-    { label: 'Résolution IA', value: fmtKpi(kpiNum(['aiResolutionRate', 'aiResolutionPercent']), ' %') },
+  const users = asArray(usersQ.data);
+  const open = tickets.filter((t: any) => !isClosedTicket(t));
+  const overdue = open.filter((t: any) => t.isOverdue);
+  const unassigned = open.filter((t: any) => !t.technician && !t.technicianId);
+  const byStatus = [
+    ['Nouveau', 'NOUVEAU'], ['En analyse', 'EN_ANALYSE'], ['Assigné', 'ASSIGNE'],
+    ['En cours', 'EN_COURS'], ['En attente', 'EN_ATTENTE'], ['Résolu', 'RESOLU'],
+  ].map(([label, key]) => ({
+    label, color: colors.teal,
+    value: tickets.filter((t: any) => key === 'EN_ATTENTE'
+      ? String(t.status).startsWith('EN_ATTENTE') : t.status === key).length,
+  }));
+  const kindOf = (t: any) => t.category?.kind || t.kind;
+  const byKind = [
+    { label: 'Logiciel (software)', value: tickets.filter((t: any) => kindOf(t) === 'SOFTWARE').length, color: colors.teal },
+    { label: 'Matériel (hardware)', value: tickets.filter((t: any) => kindOf(t) === 'HARDWARE').length, color: colors.accent },
   ];
-  const workloadFromDash = pickList(d, ['technicianWorkload', 'workloadByTechnician', 'workload']);
-  if (!workloadFromDash.length && d.workload && typeof d.workload === 'object' && !Array.isArray(d.workload)) {
-    Object.entries(d.workload).forEach(([label, value]) => {
-      if (Number.isFinite(Number(value))) workloadFromDash.push({ label, value: Number(value) });
-    });
-  }
-  const workloadItems = workloadFromDash.length
-    ? workloadFromDash.map((w: any) => ({
-        label: `${w.label || w.name || (w.technician ? fullName(w.technician) : fullName(w))}${w.isAvailable === false ? ' (indispo.)' : ''}`,
-        value: Number(w.value ?? w.count ?? w.openTickets ?? w.assignedTickets ?? 0),
-        color: colors.teal,
-      })).filter((w: any) => Number.isFinite(w.value))
-    : asArray(techsQ.data).map((t: any) => ({
-        label: `${fullName(t)}${t.isAvailable === false ? ' (indispo.)' : ''}`,
-        value: Number(t.openTickets ?? t.assignedTickets ?? t.ticketCount ?? 0),
-        color: colors.teal,
-      }));
+  const techs = users.filter((u: any) => u.role === 'TECHNICIAN');
+  const workload = techs.map((tech: any) => ({
+    label: fullName(tech), color: colors.teal,
+    value: open.filter((t: any) => t.technician?.id === tech.id || t.technicianId === tech.id).length,
+  })).sort((a: any, b: any) => b.value - a.value);
+  const roleCount = (r: string) => users.filter((u: any) => u.role === r).length;
   return (
-    <Screen title="Vue d’ensemble" subtitle="Activité du support PC étudiant en un coup d’œil.">
-      {dashQ.isError ? <ErrorBox error={dashQ.error} retry={() => dashQ.refetch()} /> : null}
+    <Screen title="Tableau de bord" subtitle="L’essentiel en un coup d’œil, avec les vrais chiffres.">
+      {ticketsQ.isError ? <ErrorBox error={ticketsQ.error} retry={() => ticketsQ.refetch()} /> : null}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-        {kpis.map((k) => (
-          <Card key={k.label} style={{ flexGrow: 1, flexBasis: '18%', minWidth: 150 }}>
-            <Text style={{ fontSize: 26, fontWeight: '800', color: colors.heading }}>{k.value}</Text>
-            <Text style={[styles.muted, { fontSize: 12 }]}>{k.label}</Text>
-            {(k as any).hint ? <Text style={[styles.muted, { fontSize: 11 }]}>{(k as any).hint}</Text> : null}
-          </Card>
-        ))}
+        <PerfCard label="Demandes ouvertes" value={String(open.length)} />
+        <PerfCard label="En retard" value={String(overdue.length)} />
+        <PerfCard label="Sans technicien" value={String(unassigned.length)} />
       </View>
-      {dashQ.isLoading ? <Loading /> : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginTop: 8 }}>
-        <View style={{ flexGrow: 1, flexBasis: 320 }}>
-          <SectionTitle>Tickets par statut</SectionTitle>
-          <Card>{ticketsQ.isLoading ? <Loading /> : <StatusDonut tickets={tickets} />}</Card>
-          <SectionTitle>Volume (7 derniers jours)</SectionTitle>
-          <Card><Bars items={volume} /></Card>
+      {unassigned.length > 0 ? (
+        <View style={{ marginTop: 16 }}>
+          <Btn label={`Assigner un technicien (${unassigned.length} en attente)`} icon="users" onPress={() => nav.setTab('tickets')} />
         </View>
-        <View style={{ flexGrow: 1, flexBasis: 320 }}>
-          <SectionTitle>Tickets par catégorie</SectionTitle>
-          <Card>{ticketsQ.isLoading ? <Loading /> : <Bars items={byCat} />}</Card>
-          <SectionTitle>Charge des techniciens</SectionTitle>
-          <Card>
-            {techsQ.isLoading && !workloadItems.length ? <Loading />
-              : techsQ.isError && !workloadItems.length ? <ErrorBox error={techsQ.error} retry={() => techsQ.refetch()} />
-              : <Bars items={workloadItems} />}
-          </Card>
+      ) : null}
+      <SectionTitle>Demandes par statut</SectionTitle>
+      <Card>{ticketsQ.isLoading ? <Loading /> : <Bars items={byStatus} />}</Card>
+      <SectionTitle>Logiciel ou matériel ?</SectionTitle>
+      <Card><Bars items={byKind} /></Card>
+      <SectionTitle>Charge par technicien (demandes ouvertes)</SectionTitle>
+      <Card>{workload.length ? <Bars items={workload} /> : <Text style={styles.muted}>Aucun technicien pour le moment.</Text>}</Card>
+      <SectionTitle>Utilisateurs par rôle</SectionTitle>
+      <Card>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 14 }}>
+          <PerfCard label="Étudiants" value={String(roleCount('STUDENT'))} />
+          <PerfCard label="Techniciens" value={String(roleCount('TECHNICIAN'))} />
+          <PerfCard label="Admins" value={String(roleCount('ADMIN'))} />
         </View>
-      </View>
-      <SectionTitle action={<Pressable onPress={() => nav.setTab('incidents')}><Text style={{ color: colors.accent, fontWeight: '700' }}>Voir les incidents →</Text></Pressable>}>
-        Incidents similaires
-      </SectionTitle>
-      {incidentsQ.isLoading ? <Loading /> : incidentsQ.isError ? <ErrorBox error={incidentsQ.error} retry={() => incidentsQ.refetch()} />
-        : (incidentsQ.data?.groups || asArray(incidentsQ.data)).length === 0 ? <Empty icon="layers" title="Aucun incident groupé" text="Lancez une détection depuis l’onglet Incidents." />
-        : (incidentsQ.data?.groups || asArray(incidentsQ.data)).slice(0, 4).map((g: any, i: number) => <IncidentCard key={g.id || i} group={g} nav={nav} />)}
-      <SatisfactionSection tickets={tickets} />
-      <SectionTitle>Exports</SectionTitle>
+        <Btn label="Gérer les utilisateurs" icon="users" variant="ghost" onPress={() => nav.go('users')} />
+      </Card>
+      <SectionTitle>Exporter (imprimable)</SectionTitle>
       <Card><CsvExportButtons kinds={['tickets', 'users']} /></Card>
-      <View style={{ height: 16 }} />
-      <GlobalSearch nav={nav} />
-      <View style={{ marginTop: 4 }}>
-        <Btn label="Base de connaissances" variant="ghost" icon="book" onPress={() => nav.go('knowledge')} />
-      </View>
     </Screen>
   );
 }
@@ -695,6 +649,7 @@ export function IncidentsScreen({ nav }: { nav: Nav }) {
 export function AdminUsers({ nav }: { nav: Nav }) {
   const qc = useQueryClient();
   const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('ALL');
   const [form, setForm] = useState({ firstName: '', lastName: '', email: '', password: '', role: 'STUDENT' });
   const [notice, setNotice] = useState('');
   const q = useQuery({ queryKey: ['admin-users'], queryFn: () => api.adminUsers() });
@@ -706,11 +661,20 @@ export function AdminUsers({ nav }: { nav: Nav }) {
     mutationFn: (u: any) => api.adminUpdateUser(u.id, { isActive: u.isActive === false }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['admin-users'] }),
   });
-  const users = asArray(q.data).filter((u: any) => !search || `${fullName(u)} ${u.email} ${u.role}`.toLowerCase().includes(search.toLowerCase()));
+  const allUsers = asArray(q.data);
+  const users = allUsers.filter((u: any) => (roleFilter === 'ALL' || u.role === roleFilter)
+    && (!search || `${fullName(u)} ${u.email} ${u.role}`.toLowerCase().includes(search.toLowerCase())));
+  const roleCount = (r: string) => allUsers.filter((u: any) => r === 'ALL' || u.role === r).length;
   return (
-    <Screen title="Utilisateurs" subtitle="Étudiants, techniciens et administrateurs.">
+    <Screen title="Utilisateurs" subtitle="Gérer les comptes par rôle : étudiants, techniciens, administrateurs.">
       {notice ? <SuccessBox text={notice} /> : null}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
+        {[['ALL', 'Tous'], ['STUDENT', 'Étudiants'], ['TECHNICIAN', 'Techniciens'], ['ADMIN', 'Admins']].map(([r, l]) => (
+          <Chip key={r} label={`${l} · ${roleCount(r)}`} active={roleFilter === r} onPress={() => setRoleFilter(r)} />
+        ))}
+      </View>
       <Field placeholder="Rechercher un utilisateur…" value={search} onChangeText={setSearch} />
+      <View style={{ marginBottom: 14 }}><CsvExportButtons kinds={['users']} /></View>
       {q.isLoading ? <Loading /> : q.isError ? <ErrorBox error={q.error} retry={() => q.refetch()} />
         : users.length === 0 ? <Empty icon="users" title="Aucun utilisateur" />
         : users.map((u: any) => (
@@ -726,6 +690,13 @@ export function AdminUsers({ nav }: { nav: Nav }) {
             </View>
             <View style={{ marginTop: 6 }}>
               <ToggleRow label={u.isActive === false ? 'Compte désactivé' : 'Compte actif'} value={u.isActive !== false} onChange={() => toggle.mutate(u)} />
+            </View>
+            <Text style={[styles.label, { marginTop: 8 }]}>Rôle</Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {[['STUDENT', 'Étudiant'], ['TECHNICIAN', 'Technicien'], ['ADMIN', 'Admin']].map(([r, l]) => (
+                <Chip key={r} label={l} active={u.role === r}
+                  onPress={() => u.role !== r && api.adminUpdateUser(u.id, { role: r }).then(() => qc.invalidateQueries({ queryKey: ['admin-users'] }))} />
+              ))}
             </View>
           </Card>
         ))}
@@ -799,7 +770,7 @@ export function AdminSettings({ nav }: { nav: Nav }) {
       <SectionTitle>Supervision</SectionTitle>
       <View style={{ gap: 10 }}>
         <Btn label="Base de connaissances (validation)" variant="ghost" icon="book" onPress={() => nav.go('knowledge')} />
-        <Btn label="Incidents similaires" variant="ghost" icon="layers" onPress={() => nav.setTab('incidents')} />
+        <Btn label="Incidents similaires" variant="ghost" icon="layers" onPress={() => nav.go('adminIncidents')} />
         <Btn label="Rendez-vous" variant="ghost" icon="calendar" onPress={() => nav.go('appointments')} />
       </View>
     </Screen>

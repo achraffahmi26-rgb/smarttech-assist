@@ -143,7 +143,8 @@ function canAccessTicketStrict(
 ): boolean {
   if (user.role === "ADMIN") return true;
   if (user.role === "STUDENT") return ticket.studentId === user.id;
-  return ticket.technicianId === user.id;
+  // Technicien : peut vérifier tout ticket scanné (puis le prendre en charge).
+  return true;
 }
 
 batch2Router.get(
@@ -425,31 +426,30 @@ batch2Router.get(
     const tickets = await prisma.ticket.findMany({
       where,
       include: {
-        category: { select: { name: true } },
+        category: { select: { name: true, kind: true } },
         student: { select: { firstName: true, lastName: true, email: true } },
         technician: { select: { firstName: true, lastName: true, email: true } },
       },
       orderBy: { createdAt: "asc" },
     });
+    const frDate = (d: any) => d ? new Date(d).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    const kindFr = (k: any) => k === "HARDWARE" ? "Matériel" : k === "SOFTWARE" ? "Logiciel" : (k ?? "");
     const csv = toCsv(
-      [
-        "id", "code", "title", "description", "status", "priorityLevel",
-        "priorityScore", "classification", "kind", "category",
-        "studentId", "studentName", "studentEmail",
-        "technicianId", "technicianName", "technicianEmail",
-        "createdAt", "updatedAt", "resolvedAt", "slaDueAt",
-      ],
-      tickets.map((t) => [
-        t.id, t.code, t.title, t.description, t.status, t.priorityLevel,
-        t.priorityScore, t.classification, t.kind, t.category.name,
-        t.studentId, `${t.student.firstName} ${t.student.lastName}`, t.student.email,
-        t.technicianId ?? "",
-        t.technician ? `${t.technician.firstName} ${t.technician.lastName}` : "",
+      ["Code", "Titre", "Type", "Catégorie", "Statut", "Priorité", "Score priorité",
+       "Étudiant", "E-mail étudiant", "Technicien", "E-mail technicien",
+       "Créé le", "Mis à jour le", "Résolu le", "Délai SLA", "Description"],
+      tickets.map((t: any) => [
+        t.code, t.title, kindFr(t.category?.kind || t.kind), t.category?.name ?? "",
+        t.status, t.priorityLevel, t.priorityScore,
+        `${t.student.firstName} ${t.student.lastName}`, t.student.email,
+        t.technician ? `${t.technician.firstName} ${t.technician.lastName}` : "Non assigné",
         t.technician?.email ?? "",
-        t.createdAt, t.updatedAt, t.resolvedAt ?? "", t.slaDueAt ?? "",
+        frDate(t.createdAt), frDate(t.updatedAt), frDate(t.resolvedAt), frDate(t.slaDueAt),
+        t.description,
       ]),
+      ";",
     );
-    sendCsv(res, "tickets.csv", csv);
+    sendCsv(res, "demandes-smarttech.csv", csv);
   }),
 );
 
@@ -465,14 +465,17 @@ batch2Router.get(
       },
       orderBy: { createdAt: "asc" },
     });
+    const roleFr = (r: string) => r === "STUDENT" ? "Étudiant" : r === "TECHNICIAN" ? "Technicien" : "Administrateur";
     const csv = toCsv(
-      ["id", "email", "firstName", "lastName", "role", "phone", "isActive", "totpEnabled", "createdAt"],
+      ["Nom", "Prénom", "E-mail", "Rôle", "Téléphone", "Compte actif", "Double authentification", "Créé le"],
       users.map((u) => [
-        u.id, u.email, u.firstName, u.lastName, u.role, u.phone ?? "",
-        u.isActive, u.totpEnabled, u.createdAt,
+        u.lastName, u.firstName, u.email, roleFr(u.role), u.phone ?? "",
+        u.isActive ? "Oui" : "Non", u.totpEnabled ? "Oui" : "Non",
+        new Date(u.createdAt).toLocaleDateString("fr-FR"),
       ]),
+      ";",
     );
-    sendCsv(res, "users.csv", csv);
+    sendCsv(res, "utilisateurs-smarttech.csv", csv);
   }),
 );
 

@@ -511,7 +511,7 @@ export function parseTicketCode(raw: string): string {
     .trim();
 }
 
-export function TicketCodeOpener({ nav }: { nav: Nav }) {
+export function TicketCodeOpener({ nav, verify = false }: { nav: Nav; verify?: boolean }) {
   const { t: tr } = useT();
   const [code, setCode] = useState('');
   const [scanning, setScanning] = useState(false);
@@ -539,7 +539,7 @@ export function TicketCodeOpener({ nav }: { nav: Nav }) {
         throw new Error(`Aucun ticket trouvé pour le code « ${parsed} ». Vérifiez le code affiché sur le ticket.`);
       }
     },
-    onSuccess: (ticket: any) => { setScanning(false); setCode(''); nav.go('ticket', { id: ticket.id }); },
+    onSuccess: (ticket: any) => { setScanning(false); setCode(''); nav.go(verify ? 'scanVerify' : 'ticket', { id: ticket.id }); },
   });
 
   const startScan = async () => {

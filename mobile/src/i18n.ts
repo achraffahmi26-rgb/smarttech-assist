@@ -9,8 +9,8 @@ export type Lang = 'fr' | 'ar' | 'en';
 
 const fr = {
   back: 'Retour',
-  home: 'Accueil', tickets: 'Tickets', myTickets: 'Mes tickets', ai: 'IA', profile: 'Profil',
-  dashboard: 'Tableau de bord', planning: 'Planning', knowledge: 'Connaissances',
+  home: 'Accueil', tickets: 'Demandes', myTickets: 'Mes demandes', ai: 'IA', profile: 'Compte',
+  dashboard: 'Aujourd’hui', planning: 'Planning', knowledge: 'Connaissances',
   users: 'Utilisateurs', incidents: 'Incidents', settings: 'Paramètres', overview: "Vue d'ensemble",
   hello: 'Bonjour,', whatProblem: 'Quel problème\navez-vous ?',
   searchProblem: 'Rechercher un problème…', search: 'Rechercher',
@@ -52,14 +52,19 @@ const fr = {
   status_EN_ATTENTE_APPROBATION: "En attente d'approbation", status_RESOLU: 'Résolu',
   status_CLOTURE: 'Clôturé', status_ANNULE: 'Annulé',
   prioUrgent: 'URGENT', prioMedium: 'MOYENNE', prioLowTicket: 'BASSE',
+  chatTitle: 'Discuter avec l’assistant', chatHint: 'Problème simple : les étapes tout de suite. Problème fréquent : la solution commune. Sinon, je crée le ticket pour vous.',
+  chatEasy: 'Problème simple : suivez ces étapes, pas besoin de ticket si ça marche.',
+  chatRecurring: 'étudiant(s) ont signalé le même problème. Voici la solution commune pour tout le monde :',
+  chatMeToo: 'Moi aussi, je suis concerné', chatJoined: 'Vous êtes compté comme concerné ✓',
+  chatSolved: 'Oui, c’est résolu', chatNotSolved: 'Non, ça ne marche pas',
 };
 
 export type I18nKey = keyof typeof fr;
 
 const ar: Record<I18nKey, string> = {
   back: 'رجوع',
-  home: 'الرئيسية', tickets: 'التذاكر', myTickets: 'تذاكري', ai: 'الذكاء الاصطناعي', profile: 'الملف الشخصي',
-  dashboard: 'لوحة القيادة', planning: 'الجدول', knowledge: 'المعرفة',
+  home: 'الرئيسية', tickets: 'الطلبات', myTickets: 'طلباتي', ai: 'الذكاء الاصطناعي', profile: 'الحساب',
+  dashboard: 'اليوم', planning: 'الجدول', knowledge: 'المعرفة',
   users: 'المستخدمون', incidents: 'الحوادث', settings: 'الإعدادات', overview: 'نظرة عامة',
   hello: 'مرحباً،', whatProblem: 'ما هي\nمشكلتك؟',
   searchProblem: 'ابحث عن مشكلة…', search: 'بحث',
@@ -101,12 +106,17 @@ const ar: Record<I18nKey, string> = {
   status_EN_ATTENTE_APPROBATION: 'في انتظار الموافقة', status_RESOLU: 'تم الحل',
   status_CLOTURE: 'مغلقة', status_ANNULE: 'ملغاة',
   prioUrgent: 'عاجل', prioMedium: 'متوسطة', prioLowTicket: 'منخفضة',
+  chatTitle: 'تحدث مع المساعد', chatHint: 'مشكلة بسيطة: الخطوات فوراً. مشكلة متكررة: الحل المشترك. وإلا سأنشئ الطلب عنك.',
+  chatEasy: 'مشكلة بسيطة: اتبع هذه الخطوات، لا حاجة لطلب إذا نجح الحل.',
+  chatRecurring: 'طالب/طلاب أبلغوا عن نفس المشكلة. إليك الحل المشترك للجميع:',
+  chatMeToo: 'أنا متضرر حتى أنا', chatJoined: 'تم احتسابك ضمن المتضررين ✓',
+  chatSolved: 'نعم، تم الحل', chatNotSolved: 'لا، لم ينجح',
 };
 
 const en: Record<I18nKey, string> = {
   back: 'Back',
-  home: 'Home', tickets: 'Tickets', myTickets: 'My tickets', ai: 'AI', profile: 'Profile',
-  dashboard: 'Dashboard', planning: 'Schedule', knowledge: 'Knowledge',
+  home: 'Home', tickets: 'Requests', myTickets: 'My requests', ai: 'AI', profile: 'Account',
+  dashboard: 'Today', planning: 'Schedule', knowledge: 'Knowledge',
   users: 'Users', incidents: 'Incidents', settings: 'Settings', overview: 'Overview',
   hello: 'Hello,', whatProblem: 'What problem\ndo you have?',
   searchProblem: 'Search a problem…', search: 'Search',
@@ -148,6 +158,11 @@ const en: Record<I18nKey, string> = {
   status_EN_ATTENTE_APPROBATION: 'Waiting for approval', status_RESOLU: 'Resolved',
   status_CLOTURE: 'Closed', status_ANNULE: 'Cancelled',
   prioUrgent: 'URGENT', prioMedium: 'MEDIUM', prioLowTicket: 'LOW',
+  chatTitle: 'Chat with the assistant', chatHint: 'Simple problem: steps right away. Frequent problem: the common solution. Otherwise I create the ticket for you.',
+  chatEasy: 'Simple problem: follow these steps, no ticket needed if it works.',
+  chatRecurring: 'student(s) reported the same problem. Here is the common solution for everyone:',
+  chatMeToo: 'Me too, I am affected', chatJoined: 'You are counted as affected ✓',
+  chatSolved: 'Yes, solved', chatNotSolved: 'No, it does not work',
 };
 
 const DICTS: Record<Lang, Record<I18nKey, string>> = { fr, ar, en };

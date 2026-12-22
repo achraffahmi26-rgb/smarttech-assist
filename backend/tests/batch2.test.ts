@@ -266,9 +266,10 @@ describe("API batch2: notifications, QR, chat, appointments, analytics, export, 
 
     expect((await request(app).get(`/api/tickets/by-code/${ticketCode}`).set(auth(techToken))).status).toBe(200);
     expect((await request(app).get(`/api/tickets/by-code/${ticketCode}`).set(auth(adminToken))).status).toBe(200);
-    // Other student and unassigned technician are refused.
+    // Other student refused; any technician may verify a scanned ticket
+    // (Fahmi spec 2026-12-22: scan QR to verify date/problem, then take charge).
     expect((await request(app).get(`/api/tickets/by-code/${ticketCode}`).set(auth(student2Token))).status).toBe(403);
-    expect((await request(app).get(`/api/tickets/by-code/${ticketCode}`).set(auth(tech2Token))).status).toBe(403);
+    expect((await request(app).get(`/api/tickets/by-code/${ticketCode}`).set(auth(tech2Token))).status).toBe(200);
     expect((await request(app).get(`/api/tickets/${ticketId}/qr`).set(auth(student2Token))).status).toBe(403);
     expect((await request(app).get("/api/tickets/by-code/ST-1999-9999").set(auth(adminToken))).status).toBe(404);
   });

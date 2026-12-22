@@ -5,6 +5,8 @@
  * only an explicitly accepted part quote has a price.
  */
 import PDFDocument from "pdfkit";
+import fs from "fs";
+import path from "path";
 
 export interface RepairReportData {
   ticket: {
@@ -37,10 +39,10 @@ export interface RepairReportData {
   feedback?: { rating: number; comment: string } | null;
 }
 
-const NAVY = "#0B3048";
-const TEAL = "#0E7C86";
-const PEARL = "#F2F0E9";
-const MUTED = "#5B6B73";
+const NAVY = "#0B3D2E";
+const TEAL = "#D81B6A";
+const PEARL = "#EEF6F1";
+const MUTED = "#4A6B5D";
 
 function fmtDate(d?: Date | null): string {
   if (!d) return "—";
@@ -61,15 +63,18 @@ export function buildRepairReportPdf(data: RepairReportData): Promise<Buffer> {
     const acceptedQuotes = data.quotes.filter((q) => q.status === "ACCEPTED");
     const partsTotal = acceptedQuotes.reduce((s, q) => s + q.priceMad, 0);
 
-    // Header band
-    doc.rect(0, 0, doc.page.width, 92).fill(NAVY);
-    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(20)
-      .text("SmartTech Assist", 48, 26);
-    doc.font("Helvetica").fontSize(11).fillColor("#A9BECB")
-      .text("Rapport de réparation — support PC personnel des étudiants EMSI", 48, 52);
-    doc.fillColor(TEAL).rect(48, 74, 64, 4).fill();
-
-    doc.y = 116;
+    // Header: logo EMSI officiel + titre, imprimable
+    const logoPath = [path.join(__dirname, "../assets/logo-emsi.png"),
+      path.join(process.cwd(), "assets/logo-emsi.png"),
+      path.join(process.cwd(), "backend/assets/logo-emsi.png")].find((p) => fs.existsSync(p));
+    if (logoPath) { try { doc.image(logoPath, 48, 30, { width: 210 }); } catch { /* logo optionnel */ } }
+    doc.fillColor(NAVY).font("Helvetica-Bold").fontSize(19)
+      .text("SmartTech Assist", 300, 38, { width: doc.page.width - 348, align: "right" });
+    doc.font("Helvetica").fontSize(10.5).fillColor(MUTED)
+      .text("Support PC personnel des étudiants EMSI", 300, 62, { width: doc.page.width - 348, align: "right" })
+      .text("Diagnostic et main-d'œuvre gratuits", 300, 78, { width: doc.page.width - 348, align: "right" });
+    doc.fillColor(TEAL).rect(48, 108, doc.page.width - 96, 3).fill();
+    doc.y = 126;
     const section = (title: string) => {
       doc.x = 48;
       doc.moveDown(0.9);
@@ -83,12 +88,13 @@ export function buildRepairReportPdf(data: RepairReportData): Promise<Buffer> {
       doc.font("Helvetica").fillColor("#14232E").text(value);
     };
 
+    doc.x = 48;
     doc.fillColor(NAVY).font("Helvetica-Bold").fontSize(16)
-      .text(`Ticket ${ticket.code} — ${ticket.title}`);
+      .text(`Demande ${ticket.code} — ${ticket.title}`, 48, doc.y, { width: doc.page.width - 96 });
     doc.moveDown(0.4);
     doc.font("Helvetica").fontSize(10.5).fillColor(MUTED)
       .text(
-        `Créé le ${fmtDate(ticket.createdAt)} · Résolu le ${fmtDate(ticket.resolvedAt)} · ` +
+        `Créé le ${fmtDate(ticket.createdAt)}${ticket.resolvedAt ? ` · Résolu le ${fmtDate(ticket.resolvedAt)}` : ` · Statut : ${ticket.status}`} · ` +
           `Priorité ${ticket.priorityLevel} (${ticket.priorityScore}/100)`,
       );
 

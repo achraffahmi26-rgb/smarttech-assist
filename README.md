@@ -13,67 +13,64 @@ devis de pièces et suivi complet des réparations.
 
 ## Vidéo de démonstration
 
-[▶ Voir la démo complète (2 min 13, enregistrement réel)](docs/demo.mp4) —
-parcours complet au rythme calme : étudiant (diagnostic IA guidé, ticket
-créé avec le diagnostic, devis pièce approuvé avec main-d'œuvre 0 MAD),
-technicien (file priorisée par SLA, réponse à l'étudiant), administrateur
-(KPI, statistiques, incidents collectifs). Design final vert profond
+[▶ Voir la démo complète (enregistrement réel)](docs/demo.mp4) —
+parcours complet au rythme calme : étudiant (logiciel ou matériel avec
+exemples, assistant IA, demandes), technicien (aujourd'hui, scan QR, file
+priorisée), administrateur (graphiques, assignation, utilisateurs par rôle),
+déconnexion pour chaque rôle. Design final vert profond
 `#0B3D2E` / rose vif `#D81B6A` sur fond pâle `#EEF6F1`.
 
 ## Captures d'écran
 
 Design approuvé : vert profond `#0B3D2E`, rose vif `#D81B6A`, fond pâle
-`#EEF6F1` — interface épurée, boutons pilule, beaucoup d'espace.
+`#EEF6F1` — interface simplifiée : 3 entrées de navigation par rôle, une
+action principale claire par écran, langage simple (« demande » plutôt que
+« ticket »), déconnexion visible dans le compte de chaque rôle.
 
 ### Étudiant
 
 [▶ Vidéo de l'espace étudiant (enregistrement réel)](docs/videos/01-student.mp4)
-— diagnostic IA, ticket, devis approuvé (main-d'œuvre 0 MAD), santé du PC,
-rendez-vous.
+— logiciel ou matériel avec exemples, assistant IA (problème simple : les
+étapes tout de suite ; problème fréquent : la solution commune ; sinon le
+ticket est créé depuis la conversation), mes demandes, déconnexion.
 
 | | |
 |---|---|
-| ![Accueil étudiant](docs/screenshots/student/01-home.png) | ![Diagnostic IA](docs/screenshots/student/02-diagnostic.png) |
-| *Accueil : recherche, diagnostic IA, accès rapides* | *Diagnostic IA guidé, solutions classées* |
-| ![Mes tickets](docs/screenshots/student/03-tickets.png) | ![Détail ticket](docs/screenshots/student/04-ticket-detail.png) |
-| *Mes tickets avec statuts clairs* | *Détail : prochaine étape, priorité expliquée* |
-| ![Devis et chat](docs/screenshots/student/05-ticket-quote-chat.png) | ![Santé du PC](docs/screenshots/student/06-pc-health.png) |
-| *Devis pièce (main-d'œuvre 0 MAD), accord explicite, chat* | *Santé du PC : score et mesures* |
-| ![Rendez-vous](docs/screenshots/student/07-appointments.png) | ![Profil étudiant](docs/screenshots/student/08-profile.png) |
-| *Rendez-vous : créneaux disponibles* | *Profil, Mon PC, préférences* |
-| ![Mode sombre](docs/screenshots/student/09-dark-home.png) | |
-| *Accueil en mode sombre* | |
+| ![Accueil étudiant](docs/screenshots/student/01-home.png) | ![Logiciel ou matériel](docs/screenshots/student/02-software-or-hardware.png) |
+| *Accueil : un bouton pour commencer, ou l'assistant IA* | *Étape 1 : logiciel ou matériel, avec exemples* |
+| ![Exemples logiciels](docs/screenshots/student/03-software-examples.png) | ![Assistant IA](docs/screenshots/student/04-chatbot.png) |
+| *Étape 2 : touchez l'exemple le plus proche (ou photo / description)* | *Assistant IA : étapes immédiates pour les problèmes simples* |
+| ![Mes demandes](docs/screenshots/student/05-requests.png) | ![Compte étudiant](docs/screenshots/student/06-account-logout.png) |
+| *Mes demandes en langage simple* | *Compte et déconnexion* |
 
 ### Technicien
 
 [▶ Vidéo de l'espace technicien (enregistrement réel)](docs/videos/02-technician.mp4)
-— file priorisée et SLA, devis envoyé, discussion avec l'étudiant, planning.
+— aujourd'hui (urgent / en retard), scan du QR de la demande pour vérifier
+date et problème, file priorisée, déconnexion.
 
 | | |
 |---|---|
-| ![Tableau de bord technicien](docs/screenshots/technician/01-dashboard.png) | ![File technicien](docs/screenshots/technician/02-queue.png) |
-| *Urgences, retards SLA, charge* | *File triée par priorité et délai SLA* |
-| ![Détail ticket technicien](docs/screenshots/technician/03-ticket-detail.png) | ![Devis et chat technicien](docs/screenshots/technician/04-ticket-quote-chat.png) |
-| *Traitement du ticket, chronologie* | *Envoi du devis pièce et chat avec l'étudiant* |
-| ![Planning technicien](docs/screenshots/technician/05-planning.png) | ![Base de connaissances](docs/screenshots/technician/06-knowledge.png) |
-| *Planning des rendez-vous* | *Base de connaissances validée* |
-| ![Profil technicien](docs/screenshots/technician/07-profile.png) | |
-| *Profil et performance* | |
+| ![Aujourd'hui technicien](docs/screenshots/technician/01-today-scan.png) | ![File technicien](docs/screenshots/technician/02-queue.png) |
+| *Aujourd'hui : urgent, retard, scan QR* | *File triée par priorité et délai* |
+| ![Compte technicien](docs/screenshots/technician/03-account-logout.png) | |
+| *Compte et déconnexion* | |
 
 ### Administrateur
 
 [▶ Vidéo de l'espace administrateur (enregistrement réel)](docs/videos/03-admin.mp4)
-— KPI, statistiques et satisfaction, tickets, utilisateurs, incidents
-collectifs, réglages priorité/SLA.
+— tableau de bord avec graphiques, assignation d'un technicien à chaque
+étudiant, utilisateurs par rôle, déconnexion. Exports PDF/CSV organisés et
+imprimables avec le logo EMSI.
 
 | | |
 |---|---|
-| ![Tableau de bord admin](docs/screenshots/admin/01-dashboard.png) | ![Statistiques admin](docs/screenshots/admin/02-stats.png) |
-| *Vue d'ensemble : KPI et activité* | *Statistiques : SLA, satisfaction, catégories* |
-| ![Tickets admin](docs/screenshots/admin/03-tickets.png) | ![Utilisateurs admin](docs/screenshots/admin/04-users.png) |
-| *Supervision des tickets* | *Gestion des utilisateurs et rôles* |
-| ![Incidents admin](docs/screenshots/admin/05-incidents.png) | ![Réglages admin](docs/screenshots/admin/06-settings.png) |
-| *Incidents similaires regroupés* | *Réglages de la plateforme* |
+| ![Tableau de bord admin](docs/screenshots/admin/01-dashboard-charts.png) | ![Graphiques admin](docs/screenshots/admin/02-dashboard-more.png) |
+| *Tableau de bord : chiffres et graphiques* | *Logiciel / matériel, charge par technicien* |
+| ![Demandes admin](docs/screenshots/admin/03-tickets-assign.png) | ![Utilisateurs admin](docs/screenshots/admin/05-users-by-role.png) |
+| *Demandes : assigner un technicien* | *Utilisateurs classés par rôle* |
+| ![Compte admin](docs/screenshots/admin/04-account-logout.png) | |
+| *Compte et déconnexion* | |
 
 ## Fonctionnalités
 
@@ -250,6 +247,7 @@ cd smarttech-assist
 ```bash
 cd backend
 npm install
+cp .env.example .env  # configuration locale SQLite (Windows PowerShell : Copy-Item .env.example .env)
 npm run db:generate   # client Prisma (schéma SQLite de développement)
 npm run db:push       # crée les tables dans la base SQLite locale
 npm run db:seed       # données de démonstration + comptes démo ci-dessous
@@ -283,6 +281,15 @@ npx expo start
   `EXPO_PUBLIC_API_URL=https://VOTRE-TUNNEL-BACKEND npx expo start --tunnel`.
 
 Arrêt : `Ctrl+C` dans chaque terminal.
+
+> **« Erreur serveur » à la connexion ?** Vérifiez d'abord
+> `http://localhost:4000/api/health` : s'il répond `{"status":"ok"}`,
+> le backend tourne — relancez alors le mobile avec
+> `EXPO_PUBLIC_API_URL` défini **avant** `npx expo start`, dans le même
+> terminal (sur le web local, l'app vise `http://localhost:4000` par
+> défaut). Si le port 4000 est déjà pris (`EADDRINUSE`), un backend
+> tourne déjà : ne le relancez pas. Aucun XAMPP/MySQL n'est requis en
+> local : la base de développement est SQLite.
 
 ## Web public (PWA) + Expo Go
 

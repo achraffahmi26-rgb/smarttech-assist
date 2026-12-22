@@ -188,255 +188,69 @@ function notifText(n: any): { title: string; body?: string } {
 export function HomeScreen({ nav }: { nav: Nav }) {
   const { lang, t: tr } = useT();
   const user = useAuth((s) => s.user)!;
-  const [q, setQ] = useState('');
   const ticketsQ = useQuery({ queryKey: ['tickets'], queryFn: () => api.tickets() });
-  const notifQ = useQuery({ queryKey: ['notifications'], queryFn: () => api.notifications() });
-  const incidentsQ = useQuery({ queryKey: ['incidents-available'], queryFn: () => api.incidentsAvailable() });
-  const dashQ = useQuery({ queryKey: ['dashboard'], queryFn: () => api.dashboard() });
-  const dash: any = dashQ.data || {};
-  const dashNextAppt = dashPick(dash, ['nextAppointment', 'nextIntervention', 'upcomingAppointment', 'appointment']);
-  // Repli ancien backend : ne charger les RDV que si le dashboard ne les donne pas.
-  const apptsQ = useQuery({
-    queryKey: ['appointments'], queryFn: () => api.appointments(),
-    enabled: dashQ.isFetched && !dashNextAppt,
-  });
-  const incident = asArray(incidentsQ.data)[0];
   const tickets = asArray(ticketsQ.data);
-  const { data: unread = 0 } = useUnreadCount();
   const latest = tickets[0];
   const pendingQuote = tickets.flatMap((t: any) => (t.quotes || []).filter((x: any) => ['PENDING', 'EN_ATTENTE'].includes(String(x.status || '').toUpperCase())).map((x: any) => ({ t, x })))[0]
     || tickets.find((t: any) => t.status === 'EN_ATTENTE_APPROBATION');
-  const wide = useWide();
-  const openCount = tickets.filter((t: any) => !['RESOLU', 'CLOTURE', 'ANNULE'].includes(t.status)).length;
-  const counts = statusCountsOf(dash, tickets);
-  const statusChips = [
-    { label: statusMeta('EN_COURS').label, value: counts.open, color: colors.teal, bg: colors.tealSoft },
-    { label: tr('waiting'), value: counts.waiting, color: colors.purple, bg: colors.purpleSoft },
-    { label: tr('resolved'), value: counts.resolved, color: colors.green, bg: colors.greenSoft },
-    ...(counts.cancelled > 0 ? [{ label: 'Annulés', value: counts.cancelled, color: colors.slate, bg: colors.slateSoft }] : []),
-  ];
-  const nextAppt = dashNextAppt || asArray(apptsQ.data)
-    .filter((a: any) => !['ANNULE', 'CANCELLED'].includes(String(a.status || '').toUpperCase())
-      && new Date(a.startsAt || a.startAt || a.date).getTime() > Date.now() - 3600_000)
-    .sort((a: any, b: any) => new Date(a.startsAt || a.startAt || a.date).getTime() - new Date(b.startsAt || b.startAt || b.date).getTime())[0];
-  const repairsRaw = dashPick(dash, ['repairHistory', 'repairs', 'recentRepairs']);
-  const repairsList: any[] = Array.isArray(repairsRaw) ? repairsRaw
-    : Array.isArray(repairsRaw?.items) ? repairsRaw.items
-    : repairsRaw?.latest ? [repairsRaw.latest] : [];
-  const resolvedTickets = tickets.filter((t: any) => ['RESOLU', 'CLOTURE'].includes(t.status));
-  const repairCount = Number(repairsRaw?.count ?? dashPick(dash, ['repairCount', 'repairsCount'])
-    ?? (repairsList.length || resolvedTickets.length));
-  const latestRepair = repairsList[0] || (resolvedTickets[0]
-    ? { summary: resolvedTickets[0].title, createdAt: resolvedTickets[0].updatedAt || resolvedTickets[0].createdAt }
-    : null);
-  const healthAlerts: any[] = dashList(dash, ['healthAlerts', 'pcHealthAlerts', 'healthWarnings'])
-    .concat(dashList(dash?.health, ['alerts', 'warnings']))
-    .filter((a: any, i: number, arr: any[]) => arr.findIndex((x: any) => alertText(x) === alertText(a)) === i);
-  const unreadSorted = (list: any[]) => list
-    .filter((n: any) => !n.readAt && !n.isRead)
-    .sort((a: any, b: any) =>
-      notifPriorityMeta(a).rank - notifPriorityMeta(b).rank
-      || new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-  const dashNotifs = unreadSorted(dashList(dash, ['importantNotifications', 'notifications']));
-  const importantNotifs = dashNotifs.length ? dashNotifs : unreadSorted(asArray(notifQ.data));
-  const quick = [
-    { icon: 'ticket', label: tr('myTickets'), meta: `${openCount} ${tr('inProgress')}`, go: () => nav.setTab('tickets') },
-    { icon: 'calendar', label: tr('appointments'), meta: tr('bookSlot'), go: () => nav.go('appointments') },
-    { icon: 'help', label: tr('helpCenter'), meta: tr('stepGuides'), go: () => nav.go('help') },
-    { icon: 'laptop', label: tr('myPc'), meta: tr('repairHistory'), go: () => nav.go('mypc') },
-  ];
   return (
     <Screen>
-      <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: 22 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'flex-start', marginBottom: 28 }}>
         <View style={{ flex: 1 }}>
-          <Text style={[{ color: colors.muted, fontSize: 14 }, rtlAlign(lang)]}>{tr('hello')}</Text>
-          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.heading }}>{user.firstName}</Text>
+          <Text style={[{ color: colors.muted, fontSize: 15 }, rtlAlign(lang)]}>{tr('hello')}</Text>
+          <Text style={{ fontSize: 28, fontWeight: '800', color: colors.heading }}>{user.firstName}</Text>
         </View>
         <BellButton nav={nav} />
       </View>
 
-      <Text style={[{ fontSize: 30, lineHeight: 36, fontWeight: '800', color: colors.heading, marginBottom: 16 }, rtlAlign(lang)]}>
+      <Text style={[{ fontSize: 32, lineHeight: 39, fontWeight: '800', color: colors.heading, marginBottom: 12 }, rtlAlign(lang)]}>
         {tr('whatProblem')}
       </Text>
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: colors.card, borderWidth: 1, borderColor: colors.cardBorder, borderRadius: 16, paddingHorizontal: 16, marginBottom: 16 }}>
-        <Pressable onPress={() => nav.go('help', { q })} accessibilityLabel="Rechercher">
-          <Icon name="search" size={18} color={colors.muted} />
-        </Pressable>
-        <TextInput
-          value={q} onChangeText={setQ} placeholder={tr('searchProblem')}
-          placeholderTextColor={colors.placeholder} style={{ flex: 1, paddingVertical: 15, fontSize: 15, color: colors.text }}
-          onSubmitEditing={() => nav.go('help', { q })}
-          returnKeyType="search"
-        />
-      </View>
+      <Text style={[styles.muted, { fontSize: 16, lineHeight: 23, marginBottom: 24 }]}>
+        Décrivez le problème, on vous guide étape par étape. C’est gratuit.
+      </Text>
 
-      <View style={{ backgroundColor: colors.navy, borderRadius: 24, padding: 22, marginBottom: 16 }}>
-        <View style={{ alignSelf: 'flex-start', backgroundColor: colors.accentSolid, borderRadius: 999, paddingHorizontal: 12, paddingVertical: 5 }}>
-          <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800', letterSpacing: 0.6 }}>{tr('aiAssistant')}</Text>
+      <Pressable onPress={() => nav.go('createTicket')}
+        style={({ pressed }) => [{ backgroundColor: colors.accent, borderRadius: 999, minHeight: 60, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24 }, pressed && { opacity: 0.88 }]}>
+        <Text style={{ color: '#fff', fontWeight: '800', fontSize: 18 }}>Commencer : logiciel ou matériel ?</Text>
+      </Pressable>
+      <Pressable onPress={() => nav.go('ai')}
+        style={({ pressed }) => [{ backgroundColor: colors.card, borderWidth: 1.5, borderColor: colors.accent, borderRadius: 20, padding: 18, marginTop: 14, flexDirection: 'row', gap: 12, alignItems: 'center' }, pressed && { opacity: 0.88 }]}>
+        <Icon name="sparkles" size={26} color={colors.accent} />
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.heading, fontWeight: '800', fontSize: 17 }}>{tr('chatTitle')}</Text>
+          <Text style={[styles.muted, { fontSize: 13, lineHeight: 18, marginTop: 2 }]}>{tr('chatHint')}</Text>
         </View>
-        <Text style={{ color: '#fff', fontSize: 23, fontWeight: '800', marginTop: 14 }}>{tr('smartDiagnosis')}</Text>
-        <Text style={{ color: colors.onNavySoft, marginTop: 6, marginBottom: 18, lineHeight: 21, fontSize: 15 }}>
-          Décrivez le problème, l’IA vous guide étape par étape avant de déranger un technicien.
-        </Text>
-        <Pressable onPress={() => nav.setTab('ai')} style={({ pressed }) => [{ backgroundColor: colors.pearl, borderRadius: 14, paddingVertical: 15, alignItems: 'center' }, pressed && { opacity: 0.85, transform: [{ scale: 0.98 }] }]}>
-          <Text style={{ color: '#C2185B', fontWeight: '800', fontSize: 15 }}>{tr('startDiagnosis')}</Text>
-        </Pressable>
-      </View>
+        <Icon name="chevron-right" size={20} color={colors.accent} />
+      </Pressable>
 
       {pendingQuote && (
-        <Pressable onPress={() => nav.go('ticket', { id: (pendingQuote as any).t?.id || (pendingQuote as any).id })} style={{ backgroundColor: colors.quoteAmber, borderWidth: 1, borderColor: colors.amberBorder, borderRadius: 20, padding: 16, marginBottom: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
+        <Pressable onPress={() => nav.go('ticket', { id: (pendingQuote as any).t?.id || (pendingQuote as any).id })}
+          style={{ backgroundColor: colors.quoteAmber, borderWidth: 1, borderColor: colors.amberBorder, borderRadius: 20, padding: 18, marginTop: 8, marginBottom: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
           <Icon name="alert-circle" size={22} color={colors.orange} />
-          <Text style={{ flex: 1, color: colors.amberText }}>
-            <Text style={{ fontWeight: '800' }}>Un devis de pièce attend votre décision.</Text> Aucune pièce ne sera remplacée sans votre accord explicite.
+          <Text style={{ flex: 1, color: colors.amberText, lineHeight: 21 }}>
+            <Text style={{ fontWeight: '800' }}>Un devis de pièce attend votre décision.</Text> Aucune pièce ne sera remplacée sans votre accord.
           </Text>
           <Icon name="chevron-right" size={20} color={colors.orange} />
         </Pressable>
       )}
-
-      {incident && (
-        <Pressable onPress={() => nav.go('incidents')} style={{ backgroundColor: colors.orangeSoft, borderWidth: 1, borderColor: colors.amberBorder, borderRadius: 20, padding: 16, marginBottom: 16, flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-          <Icon name="users-round" size={24} color={colors.orange} />
-          <Text style={{ flex: 1, color: colors.amberText, lineHeight: 20 }}>
-            <Text style={{ fontWeight: '800' }}>{incident.affectedCount} étudiant(s) concernés</Text> par un problème similaire au vôtre ?
-            Signalez-vous en un geste, sans ticket en double.
-          </Text>
-          <Icon name="chevron-right" size={20} color={colors.orange} />
-        </Pressable>
-      )}
-
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 14, marginBottom: 16 }}>
-        {quick.map((c) => (
-          <Card key={c.label} onPress={c.go} style={{ width: wide ? '23.5%' : '47.5%', flexGrow: 1, borderRadius: 20, padding: 18 }}>
-            <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: colors.tealSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 14 }}>
-              <Icon name={c.icon} size={21} color={colors.teal} />
-            </View>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.heading }}>{c.label}</Text>
-            <Text style={[styles.muted, { fontSize: 13, marginTop: 3 }]}>{c.meta}</Text>
-          </Card>
-        ))}
-      </View>
 
       {ticketsQ.isLoading ? <Loading /> : ticketsQ.isError ? <ErrorBox error={ticketsQ.error} retry={() => ticketsQ.refetch()} />
-        : !latest ? (
-          <Empty icon="ticket" title="Aucune demande pour le moment" text="Décrivez votre problème à l’assistant IA ou créez un ticket : c’est gratuit."
-            action={<Btn label="Créer un ticket" icon="plus" onPress={() => nav.go('createTicket')} />} />
-        ) : (
-          <Card onPress={() => nav.go('ticket', { id: latest.id })} style={{ borderRadius: 20, padding: 20, marginBottom: 16 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
-              <Text style={{ flex: 1, fontSize: 17, fontWeight: '800', color: colors.heading }} numberOfLines={2}>{latest.title}</Text>
-              <StatusBadge status={latest.status} />
-            </View>
-            <Text style={[styles.muted, { fontSize: 13, marginTop: 6 }]}>
-              Ticket {latest.code ? `#${String(latest.code).replace(/^#/, '')}` : ''} · {latest.technician ? 'Technicien assigné' : 'En attente d’assignation'} · {timeAgo(latest.updatedAt || latest.createdAt)}
-            </Text>
-            <MiniStepper status={latest.status} />
-          </Card>
-        )}
-      {/* --- Sections décisionnelles (dashboard role-aware, replis locaux) --- */}
-      <SectionTitle>{tr('overviewSection')}</SectionTitle>
-      <Card style={{ borderRadius: 20, padding: 18, marginBottom: 12 }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {statusChips.map((c) => (
-            <Pressable key={c.label} onPress={() => nav.setTab('tickets')}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 7, backgroundColor: c.bg, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 8 }}>
-              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: c.color }} />
-              <Text style={{ color: colors.heading, fontWeight: '700', fontSize: 13 }}>{c.label} · {c.value}</Text>
-            </Pressable>
-          ))}
-        </View>
-        <Text style={[styles.muted, { fontSize: 12, marginTop: 10 }]}>
-          {counts.waiting > 0
-            ? 'Un ticket attend votre réponse ou votre décision : ouvrez-le pour débloquer la suite.'
-            : counts.open > 0
-              ? 'Vos demandes en cours sont suivies par les techniciens, sans frais.'
-              : 'Rien en cours : décrivez un problème à l’assistant IA quand vous en avez un.'}
-        </Text>
-      </Card>
-
-      <Card onPress={() => nav.go('appointments')} style={{ borderRadius: 20, padding: 18, marginBottom: 12 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: colors.tealSoft, alignItems: 'center', justifyContent: 'center' }}>
-            <Icon name="calendar" size={21} color={colors.teal} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 16, fontWeight: '800', color: colors.heading }}>{tr('nextIntervention')}</Text>
-            {nextAppt ? (
-              <Text style={[styles.muted, { fontSize: 13, marginTop: 3, lineHeight: 19 }]}>
-                {fmtDate(nextAppt.startsAt || nextAppt.startAt || nextAppt.date)}
-                {nextAppt.technician ? ` · ${fullName(nextAppt.technician)}` : ''}
-                {nextAppt.ticket?.code ? ` · Ticket ${nextAppt.ticket.code}` : nextAppt.ticket?.title ? ` · ${nextAppt.ticket.title}` : ''}
-                {nextAppt.location ? ` · ${nextAppt.location}` : ''}
-              </Text>
-            ) : (
-              <Text style={[styles.muted, { fontSize: 13, marginTop: 3 }]}>
-                Aucun rendez-vous à venir. Réservez un créneau gratuit si vous préférez voir un technicien.
-              </Text>
-            )}
-          </View>
-          <Icon name="chevron-right" size={20} color={colors.muted} />
-        </View>
-      </Card>
-
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
-        <Card onPress={() => nav.go('mypc')} style={{ flexGrow: 1, flexBasis: '46%', minWidth: 150, borderRadius: 20, padding: 18 }}>
-          <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: colors.tealSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
-            <Icon name="wrench" size={21} color={colors.teal} />
-          </View>
-          <Text style={{ fontSize: 16, fontWeight: '800', color: colors.heading }}>{tr('repairHistory')}</Text>
-          <Text style={[styles.muted, { fontSize: 13, marginTop: 3, lineHeight: 19 }]}>
-            {repairCount > 0
-              ? `${repairCount} réparation(s)${latestRepair ? ` · dernière : ${latestRepair.summary || latestRepair.title || latestRepair.ticket?.title || fmtDate(latestRepair.createdAt || latestRepair.date)}` : ''}`
-              : 'Aucune réparation pour le moment.'}
-          </Text>
-        </Card>
-        <Card onPress={() => nav.go('mypc')} style={{ flexGrow: 1, flexBasis: '46%', minWidth: 150, borderRadius: 20, padding: 18 }}>
-          <View style={{ width: 42, height: 42, borderRadius: 12, backgroundColor: healthAlerts.length ? colors.orangeSoft : colors.tealSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 12 }}>
-            <Icon name="heart-pulse" size={21} color={healthAlerts.length ? colors.orange : colors.teal} />
-          </View>
-          <Text style={{ fontSize: 16, fontWeight: '800', color: colors.heading }}>{tr('pcHealth')}</Text>
-          {healthAlerts.length > 0 ? (
-            <View style={{ marginTop: 4, gap: 4 }}>
-              {healthAlerts.slice(0, 3).map((a: any, i: number) => (
-                <Text key={a?.id || i} style={{ color: colors.orange, fontSize: 13, lineHeight: 18 }}>⚠ {alertText(a)}</Text>
-              ))}
-              {healthAlerts.length > 3 ? <Text style={[styles.muted, { fontSize: 12 }]}>+ {healthAlerts.length - 3} autre(s) alerte(s)</Text> : null}
-            </View>
-          ) : (
-            <Text style={[styles.muted, { fontSize: 13, marginTop: 3, lineHeight: 19 }]}>
-              Aucune alerte. Lancez un contrôle depuis Mon PC pour prévenir les pannes.
-            </Text>
-          )}
-        </Card>
-      </View>
-
-      <Card style={{ borderRadius: 20, padding: 18, marginBottom: 16 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: importantNotifs.length ? 8 : 0 }}>
-          <Icon name="bell" size={19} color={colors.teal} />
-          <Text style={{ flex: 1, fontSize: 16, fontWeight: '800', color: colors.heading }}>{tr('importantNotifs')}{unread > 0 ? ` · ${unread}` : ''}</Text>
-          <Pressable onPress={() => nav.go('notifications')}>
-            <Text style={{ color: colors.accent, fontWeight: '700', fontSize: 13 }}>{tr('seeAll')}</Text>
-          </Pressable>
-        </View>
-        {importantNotifs.length === 0 ? (
-          <Text style={[styles.muted, { fontSize: 13, marginTop: 6 }]}>Rien d’important à signaler pour le moment.</Text>
-        ) : importantNotifs.slice(0, 3).map((n: any, i: number) => {
-          const { title, body } = notifText(n);
-          const ticketId = n.ticketId || n.ticket?.id;
-          return (
-            <Pressable key={n.id || i} onPress={() => (ticketId ? nav.go('ticket', { id: ticketId }) : nav.go('notifications'))}
-              style={{ paddingVertical: 9, borderTopWidth: i > 0 ? 1 : 0, borderTopColor: colors.border }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                <Text style={{ flex: 1, color: colors.text, fontWeight: '700', lineHeight: 20 }} numberOfLines={2}>{title}</Text>
-                {String(n.priority || '').toUpperCase() === 'HIGH'
-                  ? <Badge label={notifPriorityMeta(n).label} color={colors.red} bg={colors.redSoft} /> : null}
+        : latest ? (
+          <>
+            <SectionTitle>Ma dernière demande</SectionTitle>
+            <Card onPress={() => nav.go('ticket', { id: latest.id })} style={{ borderRadius: 20, padding: 20, marginBottom: 16 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
+                <Text style={{ flex: 1, fontSize: 17, fontWeight: '800', color: colors.heading }} numberOfLines={2}>{latest.title}</Text>
+                <StatusBadge status={latest.status} />
               </View>
-              {body ? <Text style={[styles.muted, { fontSize: 13, marginTop: 2 }]} numberOfLines={2}>{body}</Text> : null}
-              <Text style={[styles.muted, { fontSize: 12, marginTop: 2 }]}>{fmtDate(n.createdAt)}{ticketId ? ' · ouvrir le ticket' : ''}</Text>
-            </Pressable>
-          );
-        })}
-      </Card>
-
+              <Text style={[styles.muted, { fontSize: 13, marginTop: 6 }]}>
+                {latest.technician ? 'Un technicien s’en occupe' : 'En attente d’un technicien'} · {timeAgo(latest.updatedAt || latest.createdAt)}
+              </Text>
+              <MiniStepper status={latest.status} />
+            </Card>
+          </>
+        ) : null}
       <FreeBanner />
     </Screen>
   );
@@ -474,125 +288,270 @@ export function TicketsScreen({ nav, title }: { nav: Nav; title?: string }) {
   );
 }
 
-/* ---------------- CREATE TICKET ---------------- */
+/* ---------------- CREATE TICKET : assistant simple en 3 étapes ----------------
+   1) Logiciel ou matériel (avec exemples)  2) Exemple proche ou « ce n'est
+   pas ça »  3) Questions simples, ou photo/description -> l'IA crée la
+   demande. Un seul geste principal par écran. */
+const KIND_EXAMPLES: Record<string, { label: string; hint: string }[]> = {
+  SOFTWARE: [
+    { label: 'Windows est très lent', hint: 'Démarrage long, programmes qui rament' },
+    { label: 'Écran bleu ou redémarrages', hint: 'Message d’erreur, PC qui plante' },
+    { label: 'Un logiciel ne s’ouvre pas', hint: 'Office, navigateur, application de cours…' },
+    { label: 'Virus, fenêtres bizarres', hint: 'Publicités, alertes suspectes' },
+    { label: 'Wi-Fi ou compte bloqué', hint: 'Connexion, mot de passe, session' },
+    { label: 'Mise à jour bloquée', hint: 'Windows Update qui échoue ou boucle' },
+  ],
+  HARDWARE: [
+    { label: 'Écran cassé ou noir', hint: 'Fissure, image absente, lignes' },
+    { label: 'Batterie ou charge', hint: 'Ne charge plus, batterie gonflée, chargeur' },
+    { label: 'Clavier ou souris', hint: 'Touches mortes, pavé tactile' },
+    { label: 'Bruit ou surchauffe', hint: 'Ventilateur fort, PC très chaud' },
+    { label: 'Disque dur / SSD', hint: 'Bruits, fichiers perdus, démarrage impossible' },
+    { label: 'Ports ou webcam', hint: 'USB, HDMI, caméra, micro, haut-parleurs' },
+  ],
+};
+
 export function CreateTicketScreen({ nav }: { nav: Nav }) {
   const qc = useQueryClient();
   const catsQ = useQuery({ queryKey: ['categories'], queryFn: () => api.categories() });
-  const devQ = useQuery({ queryKey: ['devices'], queryFn: () => api.devices() });
-  const [title, setTitle] = useState('');
+  const [step, setStep] = useState(1);
+  const [kind, setKind] = useState<'SOFTWARE' | 'HARDWARE' | null>(null);
+  const [example, setExample] = useState<string | null>(null);
+  const [since, setSince] = useState('Aujourd’hui');
+  const [usable, setUsable] = useState('Partiellement');
   const [description, setDescription] = useState('');
-  const [categoryId, setCategoryId] = useState<string | null>(null);
-  const [deviceId, setDeviceId] = useState<string | null>(null);
-  const [severity, setSeverity] = useState(3);
-  const [urgency, setUrgency] = useState(3);
-  const [impact, setImpact] = useState(3);
-  const [hasAlternative, setHasAlternative] = useState(false);
-  const [deadline, setDeadline] = useState('');
   const [image, setImage] = useState<any>(null);
   const [result, setResult] = useState<any>(null);
-  const [warn, setWarn] = useState('');
-  const [ocr, setOcr] = useState<any>(null);
-  const analyze = useMutation({
-    mutationFn: () => api.analyzeScreenshot(image, description),
-    onSuccess: (d: any) => {
-      setOcr(d);
-      if (d.ocr?.status === 'OK') {
-        if (!title.trim() && d.ticketPrefill?.title) setTitle(d.ticketPrefill.title);
-        if (d.ticketPrefill?.description) setDescription(d.ticketPrefill.description);
-        const kind = d.ticketPrefill?.kind;
-        const match = asArray(catsQ.data).find((c: any) => c.kind === kind);
-        if (match && !categoryId) setCategoryId(match.id);
-      }
-    },
-  });
+  const [aiNote, setAiNote] = useState('');
 
+  const categoryFor = (k: string, preferredName?: string) => {
+    const cats = asArray(catsQ.data);
+    return cats.find((c: any) => c.kind === k && preferredName && c.name === preferredName)
+      || cats.find((c: any) => c.kind === k) || cats[0];
+  };
   const pick = async () => {
     const r = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
     if (!r.canceled && r.assets?.[0]) setImage(r.assets[0]);
   };
-  const mut = useMutation({
+  const finish = async (ticket: any, note = '') => {
+    if (image && ticket?.id) { try { await api.uploadAttachment(ticket.id, image); } catch { /* photo optionnelle */ } }
+    setAiNote(note); setResult(ticket); invalidate(qc, ['tickets', 'dashboard']);
+  };
+
+  // Chemin exemple : questions simples -> demande créée
+  const createFromExample = useMutation({
     mutationFn: async () => {
+      const cat = categoryFor(kind!);
+      const sev = usable === 'Non, inutilisable' ? 5 : usable === 'Partiellement' ? 3 : 2;
       const t: any = await api.createTicket({
-        title, description, categoryId, deviceId: deviceId || undefined,
-        severity, academicUrgency: urgency, studyImpact: impact, hasAlternative,
-        deadlineAt: deadline ? new Date(deadline).toISOString() : undefined,
+        title: example,
+        description: `${example}. Depuis : ${since}. PC utilisable : ${usable}.${description.trim() ? ` Détails : ${description.trim()}` : ''}`,
+        categoryId: cat?.id, severity: sev, academicUrgency: sev, studyImpact: sev, hasAlternative: usable !== 'Non, inutilisable',
       });
-      const ticket = t.ticket || t;
-      if (image && ticket?.id) {
-        try { await api.uploadAttachment(ticket.id, image); }
-        catch { setWarn('Ticket créé, mais la capture n’a pas pu être jointe. Vous pourrez la renvoyer au technicien.'); }
-      }
-      return ticket;
+      return t.ticket || t;
     },
-    onSuccess: (t) => { setResult(t); invalidate(qc, ['tickets', 'dashboard']); },
+    onSuccess: (t) => finish(t),
+  });
+
+  // Chemin « ce n'est pas ça » : photo ou description -> l'IA crée la demande
+  const createWithAi = useMutation({
+    mutationFn: async () => {
+      let title = description.trim().slice(0, 80) || 'Problème signalé par photo';
+      let desc = description.trim();
+      let note = '';
+      try {
+        if (image) {
+          const d: any = await api.aiDiagnosisScreenshot(image, description.trim());
+          const pre = d.ticketPrefill || d.session?.ticketPrefill;
+          if (pre?.title) title = pre.title;
+          if (pre?.description) desc = pre.description;
+          if (d.ocr?.text) desc = `${desc}\nTexte lu sur la photo : ${d.ocr.text}`.trim();
+          note = 'Demande créée par l’IA à partir de votre photo.';
+        } else {
+          const d: any = await api.aiDiagnosis(description.trim());
+          const cls = d.classification || d.session?.classification;
+          if (cls) desc = `${desc}\nDiagnostic IA : ${cls}.`;
+          note = 'Demande créée par l’IA à partir de votre description.';
+        }
+      } catch { note = 'Demande créée avec votre description (analyse IA indisponible, le technicien prend le relais).'; }
+      const cat = categoryFor(kind!);
+      const t: any = await api.createTicket({
+        title, description: desc || title, categoryId: cat?.id,
+        severity: 3, academicUrgency: 3, studyImpact: 3, hasAlternative: false,
+      });
+      return { ticket: t.ticket || t, note };
+    },
+    onSuccess: ({ ticket, note }: any) => finish(ticket, note),
   });
 
   if (result) {
     return (
       <Screen title="Demande envoyée ✓" nav={nav}>
-        <SuccessBox text="Votre ticket est créé. Un technicien va l’analyser : le diagnostic et la main-d’œuvre sont gratuits." />
+        <SuccessBox text="C’est créé. Un technicien va s’en occuper : diagnostic et main-d’œuvre gratuits, vous ne payez qu’une pièce éventuelle, après votre accord." />
+        {aiNote ? <Text style={[styles.muted, { marginBottom: 12 }]}>{aiNote}</Text> : null}
         <Card>
-          <Text style={styles.cardTitle}>{result.title || title}</Text>
+          <Text style={styles.cardTitle}>{result.title}</Text>
           <View style={styles.badgeRow}>
             <StatusBadge status={result.status || 'NOUVEAU'} />
             <PriorityBadge ticket={result} />
+            <Badge label={kind === 'HARDWARE' ? 'Matériel' : 'Logiciel'} color={colors.heading} bg={colors.accentSoft} />
           </View>
-          {result.priorityJustification ? <Text style={[styles.muted, { marginTop: 10 }]}>{result.priorityJustification}</Text> : null}
-          {warn ? <Text style={{ color: colors.orange, marginTop: 8 }}>{warn}</Text> : null}
+          {result.code ? <Text style={[styles.muted, { marginTop: 10 }]}>Code de la demande : {result.code} — montrez son QR au technicien.</Text> : null}
         </Card>
         <View style={{ gap: 10, marginTop: 16 }}>
-          <Btn label="Voir mon ticket" icon="ticket" onPress={() => nav.go('ticket', { id: result.id })} />
+          <Btn label="Voir ma demande" icon="ticket" onPress={() => nav.go('ticket', { id: result.id })} />
           <Btn label="Retour à l’accueil" variant="ghost" onPress={() => { nav.back(); nav.setTab('home'); }} />
         </View>
       </Screen>
     );
   }
+
+  const kindCard = (k: 'SOFTWARE' | 'HARDWARE', title: string, sub: string, examples: string) => (
+    <Pressable onPress={() => { setKind(k); setExample(null); setStep(2); }}
+      style={({ pressed }) => [{ backgroundColor: colors.card, borderWidth: 2, borderColor: colors.border, borderRadius: 24, padding: 22, marginBottom: 16 }, pressed && { borderColor: colors.accent, opacity: 0.92 }]}>
+      <Text style={{ fontSize: 24, fontWeight: '800', color: colors.heading }}>{title}</Text>
+      <Text style={[styles.muted, { marginTop: 6, fontSize: 15, lineHeight: 21 }]}>{sub}</Text>
+      <Text style={{ color: colors.accent, fontWeight: '700', marginTop: 10, lineHeight: 20 }}>{examples}</Text>
+    </Pressable>
+  );
+
   return (
-    <Screen title="Nouveau ticket" subtitle="Décrivez le problème de votre PC personnel. Réponse d’un technicien, sans frais." nav={nav}>
+    <Screen title="Nouvelle demande" subtitle={`Étape ${step} sur 3 — gratuit, sans engagement.`} nav={nav}>
       <FreeBanner />
-      {mut.isError ? <ErrorBox error={mut.error} /> : null}
+      {step === 1 && (
+        <>
+          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.heading, marginBottom: 8 }}>Votre problème, c’est plutôt…</Text>
+          <Text style={[styles.muted, { marginBottom: 20, fontSize: 15 }]}>Choisissez ce qui ressemble le plus. En cas de doute, l’IA tranchera à l’étape suivante.</Text>
+          {kindCard('SOFTWARE', '💻 Logiciel (software)', 'Le PC s’allume, mais quelque chose ne marche pas dans Windows ou les programmes.',
+            'Exemples : Windows lent · écran bleu · logiciel qui ne s’ouvre pas · virus')}
+          {kindCard('HARDWARE', '🔧 Matériel (hardware)', 'Une pièce du PC est cassée, usée ou ne répond plus.',
+            'Exemples : écran cassé · batterie · clavier · surchauffe · chargeur')}
+        </>
+      )}
+      {step === 2 && kind && (
+        <>
+          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.heading, marginBottom: 8 }}>
+            {kind === 'SOFTWARE' ? 'Quel problème logiciel ?' : 'Quelle pièce pose problème ?'}
+          </Text>
+          <Text style={[styles.muted, { marginBottom: 20, fontSize: 15 }]}>Touchez l’exemple le plus proche du vôtre.</Text>
+          {KIND_EXAMPLES[kind].map((e) => (
+            <Pressable key={e.label} onPress={() => { setExample(e.label); setStep(3); }}
+              style={({ pressed }) => [{ backgroundColor: colors.card, borderWidth: 1, borderColor: colors.border, borderRadius: 18, padding: 18, marginBottom: 12 }, pressed && { borderColor: colors.accent }]}>
+              <Text style={{ fontSize: 17, fontWeight: '800', color: colors.heading }}>{e.label}</Text>
+              <Text style={[styles.muted, { marginTop: 3 }]}>{e.hint}</Text>
+            </Pressable>
+          ))}
+          <Btn label="Ce n’est pas ça — décrire ou envoyer une photo" variant="accent" icon="image"
+            onPress={() => { setExample(null); setStep(4); }} />
+          <Pressable onPress={() => setStep(1)} style={{ alignItems: 'center', paddingVertical: 14 }}>
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>← Changer : logiciel / matériel</Text>
+          </Pressable>
+        </>
+      )}
+      {step === 3 && kind && example && (
+        <>
+          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.heading, marginBottom: 8 }}>{example}</Text>
+          <Text style={[styles.muted, { marginBottom: 20, fontSize: 15 }]}>Deux questions simples, et c’est envoyé.</Text>
+          <Text style={styles.label}>Depuis quand ?</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+            {['Aujourd’hui', 'Quelques jours', 'Plus d’une semaine'].map((v) => (
+              <Chip key={v} label={v} active={since === v} onPress={() => setSince(v)} />
+            ))}
+          </View>
+          <Text style={styles.label}>Vous pouvez encore travailler avec ce PC ?</Text>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
+            {['Oui', 'Partiellement', 'Non, inutilisable'].map((v) => (
+              <Chip key={v} label={v} active={usable === v} onPress={() => setUsable(v)} />
+            ))}
+          </View>
+          <Field label="Un détail à ajouter ? (optionnel)" value={description} onChangeText={setDescription}
+            multiline placeholder="Ex. : ça arrive surtout quand j’ouvre Teams…" />
+          {createFromExample.isError ? <ErrorBox error={createFromExample.error} /> : null}
+          <Btn label="Créer ma demande" icon="send" loading={createFromExample.isPending}
+            onPress={() => createFromExample.mutate()} />
+          <Pressable onPress={() => setStep(2)} style={{ alignItems: 'center', paddingVertical: 14 }}>
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>← Choisir un autre exemple</Text>
+          </Pressable>
+        </>
+      )}
+      {step === 4 && kind && (
+        <>
+          <Text style={{ fontSize: 26, fontWeight: '800', color: colors.heading, marginBottom: 8 }}>Pas de souci, l’IA s’en occupe</Text>
+          <Text style={[styles.muted, { marginBottom: 20, fontSize: 15, lineHeight: 21 }]}>
+            Envoyez une photo du problème ou décrivez-le avec vos mots : l’IA crée la demande pour vous, classée en {kind === 'HARDWARE' ? 'matériel' : 'logiciel'}.
+          </Text>
+          <Btn label={image ? `Photo jointe : ${image.fileName || 'image'} — changer` : '📷 Ajouter une photo du problème'}
+            variant="ghost" icon="image" onPress={pick} />
+          {image ? <Image source={{ uri: image.uri }} style={{ width: '100%', height: 200, borderRadius: 16, marginTop: 12 }} resizeMode="cover" /> : null}
+          <View style={{ height: 16 }} />
+          <Field label="Ou décrivez le problème" value={description} onChangeText={setDescription} multiline
+            placeholder="Ex. : depuis hier, le ventilateur fait un bruit bizarre et le PC s’éteint tout seul…" />
+          {createWithAi.isError ? <ErrorBox error={createWithAi.error} /> : null}
+          <Btn label="L’IA crée ma demande" icon="send" loading={createWithAi.isPending}
+            disabled={!image && description.trim().length < 8} onPress={() => createWithAi.mutate()} />
+          <Pressable onPress={() => setStep(2)} style={{ alignItems: 'center', paddingVertical: 14 }}>
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>← Revoir les exemples</Text>
+          </Pressable>
+        </>
+      )}
+    </Screen>
+  );
+}
+
+/* ---------------- VÉRIFICATION QR (technicien) ---------------- */
+export function ScanVerifyScreen({ nav, params }: { nav: Nav; params: any }) {
+  const qc = useQueryClient();
+  const user = useAuth((s) => s.user)!;
+  const id = params.id;
+  const q = useQuery({ queryKey: ['ticket', id], queryFn: () => api.ticket(id) });
+  const [notice, setNotice] = useState('');
+  const act = useMutation({
+    mutationFn: (fn: () => Promise<any>) => fn(),
+    onSuccess: () => { setNotice('Action enregistrée ✓'); qc.invalidateQueries({ queryKey: ['ticket', id] }); invalidate(qc, ['tickets', 'dashboard']); },
+  });
+  if (q.isLoading) return <Screen title="Vérification" nav={nav}><Loading /></Screen>;
+  if (q.isError) return <Screen title="Vérification" nav={nav}><ErrorBox error={q.error} retry={() => q.refetch()} /></Screen>;
+  const t: any = q.data?.ticket || q.data;
+  const nextAppt = (t.appointments || []).filter((a: any) => !['ANNULE', 'CANCELLED'].includes(String(a.status || '').toUpperCase()))
+    .sort((a: any, b: any) => new Date(a.startsAt).getTime() - new Date(b.startsAt).getTime())[0];
+  const today = new Date().toDateString();
+  const apptToday = nextAppt && new Date(nextAppt.startsAt).toDateString() === today;
+  const row = (label: string, value: string) => (
+    <View style={{ flexDirection: 'row', gap: 10, paddingVertical: 9, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+      <Text style={{ width: 120, color: colors.muted, fontWeight: '700' }}>{label}</Text>
+      <Text style={{ flex: 1, color: colors.text, lineHeight: 20 }}>{value}</Text>
+    </View>
+  );
+  return (
+    <Screen title="C’est la bonne demande ?" subtitle="Vérifiez en 5 secondes, puis agissez." nav={nav}>
+      {notice ? <SuccessBox text={notice} /> : null}
+      {act.isError ? <ErrorBox error={act.error} /> : null}
       <Card>
-        <Field label="Titre du problème *" value={title} onChangeText={setTitle} placeholder="Ex. : Mon PC ne démarre plus" />
-        <Field label="Description *" value={description} onChangeText={setDescription} multiline placeholder="Depuis quand ? Que se passe-t-il exactement ? Message d’erreur éventuel…" />
-        <Text style={styles.label}>Catégorie *</Text>
-        {catsQ.isLoading ? <Loading /> : catsQ.isError ? <ErrorBox error={catsQ.error} retry={() => catsQ.refetch()} /> : (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-            {asArray(catsQ.data).map((c: any) => <Chip key={c.id} label={c.name} active={categoryId === c.id} onPress={() => setCategoryId(c.id)} />)}
-          </View>
-        )}
-        <Text style={styles.label}>Mon PC concerné (optionnel)</Text>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 14 }}>
-          <Chip label="Aucun / non précisé" active={!deviceId} onPress={() => setDeviceId(null)} />
-          {asArray(devQ.data).map((d: any) => <Chip key={d.id} label={`${d.brand || ''} ${d.model || d.name || 'PC'}`.trim()} active={deviceId === d.id} onPress={() => setDeviceId(d.id)} />)}
+        <View style={styles.badgeRow}>
+          <StatusBadge status={t.status} />
+          <PriorityBadge ticket={t} />
+          {t.category?.kind ? <Badge label={t.category.kind === 'HARDWARE' ? 'Matériel' : 'Logiciel'} color={colors.heading} bg={colors.accentSoft} /> : null}
         </View>
-        <Stepper label="Gravité du problème" hint="1 = gêne légère · 5 = PC inutilisable" value={severity} onChange={setSeverity} />
-        <Stepper label="Urgence académique" hint="Examen, rendu ou soutenance proche ?" value={urgency} onChange={setUrgency} />
-        <Stepper label="Impact sur vos études" hint="1 = faible · 5 = je ne peux plus travailler" value={impact} onChange={setImpact} />
-        <ToggleRow label="J’ai un autre moyen de travailler" hint="Autre PC, salle informatique, etc." value={hasAlternative} onChange={setHasAlternative} />
-        <View style={{ height: 12 }} />
-        <Field label="Échéance (optionnel, AAAA-MM-JJ)" value={deadline} onChangeText={setDeadline} placeholder="2026-12-30" />
-        <Btn label={image ? `Capture jointe : ${image.fileName || 'image'}` : 'Joindre une capture d’écran'} variant="ghost" icon="image" onPress={pick} />
-        {image ? <Image source={{ uri: image.uri }} style={{ width: '100%', height: 180, borderRadius: 12, marginTop: 12 }} resizeMode="cover" /> : null}
-        {image ? (
-          <View style={{ marginTop: 12 }}>
-            <Btn label="Analyser la capture (lire le texte d’erreur)" variant="accent" icon="scan" loading={analyze.isPending} onPress={() => analyze.mutate()} />
-            {analyze.isError ? <ErrorBox error={analyze.error} /> : null}
-            {ocr?.ocr?.status === 'OK' ? (
-              <View style={{ marginTop: 12, backgroundColor: colors.tealSoft, borderRadius: 14, padding: 14 }}>
-                <Text style={{ color: colors.teal, fontWeight: '800', fontSize: 12, letterSpacing: 0.5 }}>
-                  TEXTE LU DANS LA CAPTURE · CONFIANCE {ocr.ocr.confidence} %
-                </Text>
-                <Text style={{ color: colors.text, marginTop: 6, lineHeight: 20 }}>{ocr.ocr.text}</Text>
-                {ocr.article ? <Text style={[styles.muted, { marginTop: 8 }]}>Solution validée proche : {ocr.article.title} — le ticket est pré-rempli, vérifiez avant d’envoyer.</Text> : null}
-              </View>
-            ) : ocr ? (
-              <Text style={{ color: colors.orange, marginTop: 10, lineHeight: 20 }}>{ocr.ocr.message}</Text>
-            ) : null}
-          </View>
-        ) : null}
-        <View style={{ height: 16 }} />
-        <Btn label="Envoyer ma demande" icon="send" loading={mut.isPending} disabled={!title.trim() || !description.trim() || !categoryId} onPress={() => mut.mutate()} />
+        <Text style={{ fontSize: 20, fontWeight: '800', color: colors.heading, marginVertical: 10 }}>{t.title}</Text>
+        {row('Code', t.code || '—')}
+        {row('Étudiant', t.student ? `${fullName(t.student)}${t.student.email ? ` · ${t.student.email}` : ''}` : '—')}
+        {row('Problème', t.description || '—')}
+        {row('Créée le', fmtDate(t.createdAt))}
+        {row('Rendez-vous', nextAppt ? `${fmtDate(nextAppt.startsAt)}${apptToday ? ' — aujourd’hui ✓' : ''}${nextAppt.location ? ` · ${nextAppt.location}` : ''}` : 'Aucun rendez-vous prévu')}
+        {row('Technicien', t.technician ? fullName(t.technician) : 'Pas encore assigné')}
       </Card>
+      <View style={{ gap: 10, marginTop: 18 }}>
+        {!t.technician && user.role === 'TECHNICIAN' ? (
+          <Btn label="✓ C’est bon — je prends cette demande" icon="check" loading={act.isPending}
+            onPress={() => act.mutate(() => api.claim(id))} />
+        ) : null}
+        {t.technician?.id === user.id && t.status !== 'EN_COURS' && !['RESOLU', 'CLOTURE', 'ANNULE'].includes(t.status) ? (
+          <Btn label="Commencer l’intervention" icon="wrench" loading={act.isPending}
+            onPress={() => act.mutate(() => api.ticketStatus(id, 'EN_COURS'))} />
+        ) : null}
+        <Btn label="Ouvrir la demande (devis, messages, clôture)" variant="ghost" icon="ticket"
+          onPress={() => nav.go('ticket', { id })} />
+      </View>
     </Screen>
   );
 }
@@ -851,10 +810,10 @@ export function TicketDetailScreen({ nav, params }: { nav: Nav; params: any }) {
         </Card>
       )}
 
-      {['RESOLU', 'CLOTURE'].includes(t.status) && (
+      {(
         <View style={{ marginTop: 16 }}>
           {pdf.isError ? <ErrorBox error={pdf.error} /> : null}
-          <Btn label="Télécharger le rapport de réparation (PDF)" icon="download" variant="accent"
+          <Btn label="Télécharger la demande en PDF (logo EMSI, imprimable)" icon="download" variant="accent"
             loading={pdf.isPending} onPress={() => pdf.mutate()} />
           <Text style={[styles.muted, { fontSize: 12, marginTop: 6, textAlign: 'center' }]}>
             Diagnostic, pièce éventuelle, accord et coûts : main-d’œuvre toujours 0 MAD.
@@ -1053,6 +1012,14 @@ interface AiMsg {
   currentSolutionIndex?: number;
   exhausted?: boolean;
   ocr?: any;
+  chatbot?: {
+    mode: 'easy' | 'recurring' | 'ticket';
+    similarTickets?: number;
+    similarStudents?: number;
+    affectedCount?: number;
+    commonSolutionTitle?: string | null;
+    incident?: { id: number; title: string; affectedCount: number; joinedByMe: boolean; hasTicketInGroup: boolean } | null;
+  } | null;
 }
 
 /** 0..1 (ou déjà 0..100 côté ancien backend) -> pourcentage entier, ou null. */
@@ -1148,6 +1115,7 @@ function normalizeDiagnosis(d: any, fallbackText: string): AiMsg {
     currentSolutionIndex,
     exhausted: !!d?.exhausted,
     ocr: d?.ocr,
+    chatbot: d?.chatbot || null,
   };
 }
 
@@ -1189,6 +1157,13 @@ function diagnosisStatusMeta(status?: string) {
 
 export function AiScreen({ nav }: { nav: Nav }) {
   const qc = useQueryClient();
+  const { t: tr } = useT();
+  const [joinedIncident, setJoinedIncident] = useState(false);
+  const joinIncident = useMutation({
+    mutationFn: (id: number) => api.joinIncident(String(id)),
+    onSuccess: () => { setJoinedIncident(true); invalidate(qc, ['notifications', 'incidents-available']); },
+    onError: () => setJoinedIncident(true),
+  });
   const [msgs, setMsgs] = useState<AiMsg[]>([{ from: 'ai', text: 'Bonjour ! Décrivez le problème de votre PC (ou joignez une capture). Je vous guide étape par étape, gratuitement.' }]);
   const [input, setInput] = useState('');
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -1405,6 +1380,32 @@ export function AiScreen({ nav }: { nav: Nav }) {
                 </Text>
                 <Text style={{ color: colors.text, lineHeight: 21, fontSize: 15 }}>{m.text}</Text>
 
+                {m.chatbot?.mode === 'recurring' ? (
+                  <View style={{ marginTop: 12, backgroundColor: colors.orangeSoft, borderRadius: 14, padding: 14 }}>
+                    <Text style={{ color: colors.heading, fontWeight: '800', fontSize: 16, lineHeight: 22 }}>
+                      {m.chatbot.affectedCount} {tr('chatRecurring')}
+                    </Text>
+                    {m.chatbot.commonSolutionTitle ? (
+                      <Text style={{ color: colors.text, marginTop: 4, lineHeight: 20 }}>
+                        Solution commune : {m.chatbot.commonSolutionTitle}
+                      </Text>
+                    ) : null}
+                    {m.chatbot.incident && !m.chatbot.incident.joinedByMe && !m.chatbot.incident.hasTicketInGroup && !joinedIncident ? (
+                      <View style={{ marginTop: 12 }}>
+                        <Btn label={tr('chatMeToo')} icon="user-plus" variant="accent"
+                          loading={joinIncident.isPending}
+                          onPress={() => joinIncident.mutate(m.chatbot!.incident!.id)} />
+                      </View>
+                    ) : m.chatbot.incident ? (
+                      <Text style={{ color: colors.teal, fontWeight: '700', marginTop: 10 }}>{tr('chatJoined')}</Text>
+                    ) : null}
+                  </View>
+                ) : m.chatbot?.mode === 'easy' ? (
+                  <View style={{ marginTop: 12, backgroundColor: colors.greenSoft, borderRadius: 14, padding: 14 }}>
+                    <Text style={{ color: colors.heading, fontWeight: '800', fontSize: 15, lineHeight: 21 }}>{tr('chatEasy')}</Text>
+                  </View>
+                ) : null}
+
                 {conf != null || m.confidenceExplanation ? (
                   <View style={{ marginTop: 10, backgroundColor: colors.tealSoft, borderRadius: 14, padding: 12 }}>
                     {conf != null ? (
@@ -1520,9 +1521,9 @@ export function AiScreen({ nav }: { nav: Nav }) {
                       Après ces étapes, est-ce que ça a marché ?
                     </Text>
                     <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-                      <Btn label="Ça a marché" variant="success" icon="check-circle" loading={solutionResult.isPending}
+                      <Btn label={tr('chatSolved')} variant="success" icon="check-circle" loading={solutionResult.isPending}
                         onPress={() => solutionResult.mutate('RESOLVED')} style={{ flex: 1, minWidth: 160 }} />
-                      <Btn label="Ça n’a pas marché" variant="ghost" icon="x" loading={solutionResult.isPending}
+                      <Btn label={tr('chatNotSolved')} variant="ghost" icon="x" loading={solutionResult.isPending}
                         onPress={() => solutionResult.mutate('FAILED')} style={{ flex: 1, minWidth: 180 }} />
                     </View>
                     <Text style={[styles.muted, { fontSize: 12, marginTop: 6 }]}>
@@ -1894,7 +1895,7 @@ export function HelpScreen({ nav, params }: { nav: Nav; params?: any }) {
       {kbQ.isLoading ? <Loading /> : kbQ.isError ? <ErrorBox error={kbQ.error} retry={() => kbQ.refetch()} />
         : articles.length === 0 ? (
           <Empty icon="book" title="Aucun guide trouvé" text="Essayez d’autres mots, ou demandez à l’assistant IA."
-            action={<Btn label="Demander à l’assistant IA" icon="sparkles" onPress={() => nav.setTab('ai')} />} />
+            action={<Btn label="Demander à l’assistant IA" icon="sparkles" onPress={() => nav.go('ai')} />} />
         ) : articles.map((a: any) => (
           <Card key={a.id} onPress={() => nav.go('article', { article: a })} style={{ marginBottom: 12 }}>
             <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
@@ -1951,7 +1952,7 @@ export function ArticleScreen({ nav, params }: { nav: Nav; params: any }) {
         <KbFeedback articleId={a.id} article={a} />
       </Card>
       <View style={{ gap: 10, marginTop: 16 }}>
-        <Btn label="Ça n’a pas marché : assistant IA" icon="sparkles" onPress={() => nav.setTab('ai')} />
+        <Btn label="Ça n’a pas marché : assistant IA" icon="sparkles" onPress={() => nav.go('ai')} />
         <Btn label="Créer un ticket gratuit" variant="ghost" icon="ticket" onPress={() => nav.go('createTicket')} />
       </View>
     </Screen>
@@ -2514,7 +2515,7 @@ export function StudentIncidentsScreen({ nav }: { nav: Nav }) {
         : groups.length === 0 ? (
           <Empty icon="users-round" title="Aucun incident collectif en cours"
             text="Si votre problème est personnel, l’assistant IA ou un ticket gratuit reste le plus rapide."
-            action={<Btn label="Assistant IA" icon="sparkles" onPress={() => nav.setTab('ai')} />} />
+            action={<Btn label="Assistant IA" icon="sparkles" onPress={() => nav.go('ai')} />} />
         ) : groups.map((g: any) => (
           <Card key={g.id} style={{ marginBottom: 14, borderRadius: 20, padding: 20 }}>
             <View style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
@@ -2701,6 +2702,7 @@ export function ProfileScreen({ nav }: { nav: Nav }) {
   const setLanguage = useAuth((s) => s.setLanguage);
   const [form, setForm] = useState({ firstName: user.firstName, lastName: user.lastName, phone: user.phone || '' });
   const [confirmOut, setConfirmOut] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [notice, setNotice] = useState('');
   const save = useMutation({
     mutationFn: () => api.updateMe(form),
@@ -2727,18 +2729,28 @@ export function ProfileScreen({ nav }: { nav: Nav }) {
         <Field label="Téléphone (optionnel)" value={form.phone} onChangeText={(v: string) => setForm({ ...form, phone: v })} keyboardType="phone-pad" placeholder="+212…" />
         <Btn label={tr('save')} loading={save.isPending} onPress={() => save.mutate()} />
       </Card>
+      <View style={{ marginTop: 16 }}>
+        <Btn label="Se déconnecter" variant="danger" icon="log-out" onPress={() => setConfirmOut(true)} />
+      </View>
 
-      {user.role === 'STUDENT' && (
+      {(
         <>
-          <SectionTitle>Accès rapide</SectionTitle>
+          <SectionTitle>Plus</SectionTitle>
           <Card>
-            {[
+            {(user.role === 'STUDENT' ? [
               { icon: 'laptop', label: tr('myPc'), go: () => nav.go('mypc'), badge: 0 },
               { icon: 'calendar', label: tr('appointments'), go: () => nav.go('appointments'), badge: 0 },
               { icon: 'book', label: tr('helpCenter'), go: () => nav.go('help'), badge: 0 },
               { icon: 'users-round', label: 'Problèmes collectifs', go: () => nav.go('incidents'), badge: 0 },
               { icon: 'bell', label: tr('notifications'), go: () => nav.go('notifications'), badge: unreadCount },
-            ].map((r, i, arr) => (
+            ] : user.role === 'TECHNICIAN' ? [
+              { icon: 'calendar', label: tr('planning'), go: () => nav.go('appointments'), badge: 0 },
+              { icon: 'book', label: tr('knowledge'), go: () => nav.go('knowledge'), badge: 0 },
+              { icon: 'bell', label: tr('notifications'), go: () => nav.go('notifications'), badge: unreadCount },
+            ] : [
+              { icon: 'users', label: tr('users'), go: () => nav.go('users'), badge: 0 },
+              { icon: 'bell', label: tr('notifications'), go: () => nav.go('notifications'), badge: unreadCount },
+            ]).map((r, i, arr) => (
               <Pressable key={r.label} onPress={r.go}
                 style={({ pressed }) => [{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 13, minHeight: 48, borderBottomWidth: i < arr.length - 1 ? 1 : 0, borderBottomColor: colors.border }, pressed && { opacity: 0.7 }]}>
                 <Icon name={r.icon} size={20} color={colors.accent} />
@@ -2755,6 +2767,10 @@ export function ProfileScreen({ nav }: { nav: Nav }) {
         </>
       )}
 
+      <View style={{ marginTop: 20 }}>
+        <Btn label={showSettings ? 'Masquer les paramètres' : 'Paramètres'} variant="ghost" icon="settings" onPress={() => setShowSettings(!showSettings)} />
+      </View>
+      {showSettings && (<>
       <SectionTitle>{tr('notifications')}</SectionTitle>
       <Card>
         <ToggleRow label="Réponses sur mes tickets" value={prefs.tickets} onChange={(v: boolean) => setPref('tickets', v)} />
@@ -2833,6 +2849,7 @@ export function ProfileScreen({ nav }: { nav: Nav }) {
           seule une pièce acceptée par devis est payante.
         </Text>
       </Card>
+      </>)}
       <View style={{ marginTop: 20 }}>
         <Btn label={tr('logout')} variant="ghost" icon="log-out" onPress={() => setConfirmOut(true)} />
       </View>

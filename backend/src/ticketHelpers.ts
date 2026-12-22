@@ -59,8 +59,8 @@ export function canAccessTicket(
 ): boolean {
   if (user.role === "ADMIN") return true;
   if (user.role === "STUDENT") return ticket.studentId === user.id;
-  // TECHNICIAN: assigned to them, or still unassigned (so they can claim it)
-  return ticket.technicianId === user.id || ticket.technicianId === null;
+  // TECHNICIAN: staff — peut vérifier tout ticket scanné, puis le prendre en charge.
+  return true;
 }
 
 /**

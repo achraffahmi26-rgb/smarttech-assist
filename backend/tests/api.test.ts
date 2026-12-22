@@ -359,11 +359,12 @@ describe("API smoke: auth, ticket, quote decision, repair guard", () => {
     expect(history.body.history[1].metrics).toHaveLength(6);
   });
 
-  it("PDF repair report after resolution, blocked before", async () => {
+  it("PDF printable ticket anytime, incl. after resolution", async () => {
+    // Fahmi spec 2026-12-22: organised printable PDF with EMSI logo at any stage.
     const early = await request(app)
       .get(`/api/tickets/${ticketId}/report.pdf`)
       .set("Authorization", `Bearer ${studentToken}`);
-    expect(early.status).toBe(400);
+    expect(early.status).toBe(200);
 
     const resolve = await request(app)
       .patch(`/api/tickets/${ticketId}/status`)

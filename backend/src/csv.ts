@@ -17,7 +17,8 @@ export function csvEscape(value: unknown): string {
   return text;
 }
 
-export function toCsv(headers: string[], rows: unknown[][]): string {
-  const lines = [headers, ...rows].map((row) => row.map(csvEscape).join(","));
+export function toCsv(headers: string[], rows: unknown[][], sep = ","): string {
+  const esc = (v: unknown) => sep === ";" ? csvEscape(v).replace(/;/g, "；") : csvEscape(v);
+  const lines = [headers, ...rows].map((row) => row.map(esc).join(sep));
   return `\uFEFF${lines.join("\r\n")}\r\n`;
 }

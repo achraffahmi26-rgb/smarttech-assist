@@ -463,12 +463,6 @@ featuresRouter.get(
       res.status(403).json({ error: "Accès refusé à ce ticket." });
       return;
     }
-    if (!["RESOLU", "CLOTURE"].includes(ticket.status)) {
-      res.status(400).json({
-        error: "Le rapport PDF est disponible une fois le ticket résolu.",
-      });
-      return;
-    }
     const pdf = await buildRepairReportPdf({
       ticket,
       student: ticket.student,

@@ -1,9 +1,13 @@
 import { useAuth } from './store';
 
-// EXPO_PUBLIC_API_URL wins (Expo Go / LAN / tunnel). On web without it, the
-// API is same-origin (public demo deployment). Native fallback: localhost.
+// EXPO_PUBLIC_API_URL wins (Expo Go / LAN / tunnel). On deployed web
+// without it, the API is same-origin (public demo deployment). On local
+// web (Expo dev server), the backend runs separately on :4000, so
+// same-origin would hit the bundler and fail login with a server error.
+const hostname = typeof window !== 'undefined' ? window.location?.hostname : '';
+const isLocalWeb = hostname === 'localhost' || hostname === '127.0.0.1';
 const webOrigin =
-  typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
+  !isLocalWeb && typeof window !== 'undefined' && window.location?.origin?.startsWith('http')
     ? window.location.origin
     : '';
 export const API_URL = (process.env.EXPO_PUBLIC_API_URL || webOrigin || 'http://localhost:4000').replace(/\/$/, '');
