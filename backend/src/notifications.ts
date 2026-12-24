@@ -2,7 +2,7 @@
  * Smart notifications: priority is derived from the event type so callers
  * cannot forget it, and push delivery goes through a provider interface.
  *
- * FCM is DOCUMENTED ONLY (docs/NOTIFICATIONS.md): no Firebase credentials,
+ * FCM is DOCUMENTED ONLY: no Firebase credentials,
  * no device-token storage and no firebase-admin dependency exist yet, so
  * the active provider is a no-op and notifications are in-app only.
  */
@@ -70,7 +70,7 @@ export interface PushNotification {
  * Push delivery contract. A real FCM implementation would look up the
  * user's registered device tokens and call the FCM HTTP v1 API with a
  * service-account credential supplied via secret env vars — see
- * docs/NOTIFICATIONS.md. Implementations must never throw into the
+ * RUN.md. Implementations must never throw into the
  * request path: in-app notification persistence is the source of truth.
  */
 export interface PushProvider {
@@ -79,7 +79,7 @@ export interface PushProvider {
 }
 
 export const noopPushProvider: PushProvider = {
-  name: "none (in-app only; FCM documented in docs/NOTIFICATIONS.md)",
+  name: "none (in-app only; FCM documented in RUN.md)",
   async send(): Promise<void> {
     // Intentionally empty: no push credentials configured.
   },

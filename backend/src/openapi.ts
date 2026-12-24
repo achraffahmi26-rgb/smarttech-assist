@@ -26,7 +26,7 @@ export const openApiDocument = {
       "Diagnostic, assistance et main-d'œuvre gratuits : l'étudiant ne paie que la pièce de remplacement, " +
       "après devis et accord explicite. Authentification Bearer JWT sauf register/login/health/docs. " +
       "Rate limiting en mémoire par IP (général + stricter sur login/register/2FA, 429 JSON). " +
-      "Notifications in-app priorisées (HIGH/NORMAL/LOW); push FCM documenté seulement (docs/NOTIFICATIONS.md), pas branché.",
+      "Notifications in-app priorisées (HIGH/NORMAL/LOW); push FCM documenté seulement, pas branché.",
   },
   servers: [{ url: "http://localhost:4000" }],
   components: {

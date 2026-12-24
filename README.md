@@ -172,7 +172,7 @@ imprimables avec le logo EMSI.
   assigné, devis à approuver, rendez-vous confirmé, réparation terminée /
   PC prêt, incident collectif résolu) avec **priorité** haute/normale/basse,
   état non-lu, historique, marquer lu (une ou toutes) et compteur. Interface
-  FCM documentée dans `docs/NOTIFICATIONS.md` (push réel nécessite des
+  FCM documentée dans (push réel nécessite des
   identifiants Firebase, non fournis).
 - **Rendez-vous intelligents** : calendrier, disponibilités réelles du
   technicien, types (diagnostic physique, remplacement de pièce,
@@ -198,7 +198,7 @@ imprimables avec le logo EMSI.
   limiting API/auth, gestion d'erreurs centralisée, journalisation sans
   secrets, index base de données, transactions devis/réparation, validation
   Zod unifiée, script de **sauvegarde base** (`scripts/backup-db.sh`,
-  `docs/BACKUP.md`), cache hors-ligne web et session expirée propre.
+  cache hors-ligne web et session expirée propre.
   Limites honnêtes : secret TOTP stocké en base sans chiffrement au repos,
   rate-limit en mémoire par instance, caméra QR en Expo Go/web (plugin
   configuré pour build de développement), pas de push FCM réel sans
@@ -218,7 +218,7 @@ smarttech-assist/
 ├── mobile/     Expo + React Native + TypeScript (TanStack Query, Zustand, Lucide, Inter)
 ├── backend/    Node.js + Express + TypeScript, Prisma, JWT, bcrypt, Swagger/OpenAPI
 │   └── prisma/ schema.prisma (MySQL 8) · schema.dev.prisma (SQLite dev) · seed.ts
-├── docs/       UX-DESIGN.md · DESIGN-RESEARCH.md · screenshots/
+├── docs/       screenshots/ · videos/ · demo.mp4
 ├── docker-compose.yml   MySQL 8 + backend
 └── .github/workflows/ci.yml
 ```
@@ -228,124 +228,8 @@ L'assistant IA est un moteur de **recherche guidée sur la base validée**
 externe : il n'invente aucune solution, affiche sa source et son incertitude,
 et escalade vers un technicien avec le contexte complet.
 
-## Lancer le projet (commandes terminal)
+## Lancer le projet
 
-### Prérequis
+Commandes complètes (backend, mobile, Expo Go, comptes de démonstration, tests) : [RUN.md](RUN.md).
 
-- **Node.js 20 ou plus** (développé et testé avec Node 24) et npm.
-- Git. Aucun MySQL requis en développement : SQLite suffit.
-
-### 1. Cloner et installer
-
-```bash
-git clone https://github.com/achraffahmi26-rgb/smarttech-assist.git
-cd smarttech-assist
-```
-
-### 2. Backend (terminal 1) — http://localhost:4000
-
-```bash
-cd backend
-npm install
-cp .env.example .env  # configuration locale SQLite (Windows PowerShell : Copy-Item .env.example .env)
-npm run db:generate   # client Prisma (schéma SQLite de développement)
-npm run db:push       # crée les tables dans la base SQLite locale
-npm run db:seed       # données de démonstration + comptes démo ci-dessous
-npm run dev           # API sur http://localhost:4000 — Swagger : http://localhost:4000/api/docs
-```
-
-Vérification rapide : `curl http://localhost:4000/api/health` doit répondre
-`{"status":"ok",...}`. Arrêt : `Ctrl+C` dans le terminal.
-
-### 3. Mobile / web (terminal 2)
-
-```bash
-cd mobile
-npm install
-EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo start        # Expo Go (QR code)
-EXPO_PUBLIC_API_URL=http://localhost:4000 npx expo start --web  # navigateur
-```
-
-- **Téléphone physique (même Wi-Fi)** : remplacez `localhost` par l'IP LAN
-  de la machine qui héberge le backend, par exemple
-  `EXPO_PUBLIC_API_URL=http://192.168.1.10:4000 npx expo start`.
-- **Windows PowerShell** : la variable se définit ainsi avant la commande :
-
-```powershell
-$env:EXPO_PUBLIC_API_URL="http://localhost:4000"
-npx expo start
-```
-
-- **Tunnel** (réseaux différents) : exposez le backend
-  (ex. `npx localtunnel --port 4000`), puis
-  `EXPO_PUBLIC_API_URL=https://VOTRE-TUNNEL-BACKEND npx expo start --tunnel`.
-
-Arrêt : `Ctrl+C` dans chaque terminal.
-
-> **« Erreur serveur » à la connexion ?** Vérifiez d'abord
-> `http://localhost:4000/api/health` : s'il répond `{"status":"ok"}`,
-> le backend tourne — relancez alors le mobile avec
-> `EXPO_PUBLIC_API_URL` défini **avant** `npx expo start`, dans le même
-> terminal (sur le web local, l'app vise `http://localhost:4000` par
-> défaut). Si le port 4000 est déjà pris (`EADDRINUSE`), un backend
-> tourne déjà : ne le relancez pas. Aucun XAMPP/MySQL n'est requis en
-> local : la base de développement est SQLite.
-
-## Expo Go (test sur téléphone)
-
-
-1. Installez **Expo Go** (App Store / Google Play).
-2. Démarrez le backend (ci-dessus), puis exposez-le au téléphone :
-   même Wi-Fi → IP LAN ; sinon un tunnel (ex. `npx localtunnel --port 4000`).
-3. Lancez Metro en tunnel avec l'URL publique du backend :
-
-```bash
-cd mobile
-EXPO_PUBLIC_API_URL=https://VOTRE-TUNNEL-BACKEND npx expo start --tunnel
-```
-
-4. Scannez le QR code affiché avec l'appareil photo (iOS) ou Expo Go
-   (Android). La session tunnel est temporaire : elle vit tant que la
-   commande tourne.
-
-`mobile/eas.json` contient les profils EAS (development/preview/
-production). Pour EAS Update / builds cloud : `npx eas login` (compte Expo
-personnel), puis `npx eas init` pour lier le projet, et remplacez
-`REPLACE_WITH_YOUR_API_DOMAIN` par le domaine réel de l'API.
-
-### Comptes de démonstration (seed local uniquement)
-
-| Rôle | E-mail | Mot de passe |
-|---|---|---|
-| Administrateur | `admin@smarttech.local` | `Admin123!` |
-| Technicien | `tech@smarttech.local` | `Tech123!` |
-| Étudiant | `student@smarttech.local` | `Student123!` |
-
-Ces comptes n'existent qu'après le seed de développement ; il n'y a aucun
-compte par défaut en production.
-
-## Production (MySQL 8)
-
-```bash
-docker compose up -d   # MySQL 8 + backend sur :4000
-```
-
-Ou manuellement : définissez `DATABASE_URL=mysql://…` et `JWT_SECRET` dans
-`backend/.env` (voir `backend/.env.example`), puis
-`npm run db:generate:mysql && npm run db:push:mysql && npm run build && npm start`.
-
-## Tests
-
-```bash
-cd backend && npm run typecheck && npm test   # 70 tests : priorité, diagnostic, Gemini, OCR, incidents, santé PC, PDF, chronologie, tableaux de bord, notifications, rendez-vous, QR, satisfaction, CSV, recherche, 2FA, API
-cd mobile && npx tsc --noEmit && npx expo export --platform web
-```
-
-La CI GitHub Actions exécute typecheck + tests backend et typecheck mobile.
-
-## Documentation
-
-- [Conception UX](docs/UX-DESIGN.md) — personas, parcours, architecture
-  d'information, écrans par rôle, design system, responsive, checklist.
-- [Recherche design](docs/DESIGN-RESEARCH.md) — références et forme retenue.
-- API : Swagger UI sur `/api/docs`, OpenAPI JSON sur `/api/openapi.json`.
+API : Swagger UI sur `/api/docs`, OpenAPI JSON sur `/api/openapi.json`.

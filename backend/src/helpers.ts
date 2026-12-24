@@ -74,7 +74,7 @@ export interface NotifyOptions {
 /**
  * Persist an in-app notification (priority derived from the event type)
  * and hand it to the push provider (no-op until FCM is configured —
- * docs/NOTIFICATIONS.md). Push failures never break the request.
+ * RUN.md). Push failures never break the request.
  */
 export async function notify(
   userId: number,
